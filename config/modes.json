@@ -50,7 +50,7 @@
         }
       },
       "configKey": "SchemeGame",
-      "desc": "CPU 不降频 · 屏幕常亮 · 硬盘/USB/PCIe 不休眠 · 能效偏好拉满"
+      "desc": "CPU 不降频 · 屏幕常亮 · 硬盘/USB 不休眠"
     },
     "ai": {
       "label": "办公模式",

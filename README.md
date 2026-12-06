@@ -2,7 +2,7 @@
 
 > 一个单文件依赖为零的 PowerShell 小工具：把「游戏 / 办公 / 省电」三套电源参数做成一键切换，避免每次去控制面板翻二十几项设置。
 
-![界面截图](docs/screenshot.png)
+![界面截图（左：浅色 / 右：深色）](docs/screenshot.png)
 
 Windows 自带的电源计划只有「平衡 / 高性能 / 节能」，但真正影响体验的参数散落在 **20 多个子项**里（CPU 上下限、能效偏好 EPP、屏幕与休眠超时、硬盘停转、无线与 PCIe 省电、合盖动作、电池关键动作……）。改一次要找半天，改完还记不住。
 
@@ -33,12 +33,40 @@ PowerConsole 把三档常用组合固化下来，点一下即可切换；每档�
 
 ---
 
-## 快速开始
+## 下载安装
 
 **要求**：Windows 10 / 11，Windows PowerShell 5.1（系统自带）。**不需要管理员权限**，不需要安装任何模块。
 
+### 方式一：安装包（推荐）
+
+1. 到 [Releases](https://github.com/pjyayl/power-console/releases/latest) 下载 `power-console-8.0.0.zip`
+2. 解压到任意目录
+3. 在解压目录打开 PowerShell，执行：
+
 ```powershell
-git clone https://github.com/<your-name>/power-console.git
+powershell -ExecutionPolicy Bypass -File .\Install.ps1
+```
+
+它会做三件事：把程序装到 `%LOCALAPPDATA%\PowerConsole`、在桌面建带图标的快捷方式、清掉安装时带的临时文件。
+
+加 `-StartMenu` 同时建开始菜单项；加 `-NoShortcut` 只装不建快捷方式。
+
+卸载：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\PowerConsole\Uninstall.ps1"
+```
+
+> 卸载只删程序与快捷方式，**不会**删你已经创建的三个电源方案（需要的话 `powercfg /delete <GUID>` 自己删）。
+
+### 方式二：绿色使用
+
+解压后直接双击 `Start-PowerConsole.ps1`，不安装、不写注册表快捷方式。
+
+### 方式三：从源码
+
+```powershell
+git clone https://github.com/pjyayl/power-console.git
 cd power-console
 powershell -ExecutionPolicy Bypass -File .\PowerConsole.ps1
 ```
@@ -161,7 +189,9 @@ GUID 用 `-Status` 查。本工具做的所有改动都只在这三个方案和�
 ```
 PowerConsole.ps1          入口：参数解析 + 模块加载 + 调度
 Start-PowerConsole.ps1    静默启动器（隐藏窗口）
-Create-Shortcut.ps1       生成桌面快捷方式
+Create-Shortcut.ps1       生成桌面快捷方式（绿色使用时）
+Install.ps1               安装到 %LOCALAPPDATA%\PowerConsole + 建快捷方式
+Uninstall.ps1             卸载（保留已创建的电源方案）
 src/
   00-Bootstrap.ps1        P/Invoke、DPI、路径、主题
   10-Storage.ps1          配置与日志读写、字体、绘图基础
