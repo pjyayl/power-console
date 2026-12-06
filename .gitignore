@@ -9,3 +9,6 @@ config/gpu-backup.json
 .idea/
 Thumbs.db
 desktop.ini
+
+# 构建产物
+dist/
