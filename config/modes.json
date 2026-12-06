@@ -1,0 +1,170 @@
+{
+  "_readme": "每个模式的参数都在这里改，改完重启控制台即生效。数值单位：时间=秒，百分比=0-100，开关见 _enums。",
+  "version": 1,
+  "modes": {
+    "game": {
+      "label": "游戏模式",
+      "labelEn": "Game",
+      "schemeName": "PowerConsole·Game",
+      "baseScheme": "highperf",
+      "ac": {
+        "PROC.MIN": 20,
+        "PROC.MAX": 100,
+        "PROC.BOOST": 2,
+        "PROC.EPP": 0,
+        "VIDEO.TIMEOUT": 0,
+        "VIDEO.BRIGHTNESS": 100,
+        "SLEEP.TIMEOUT": 0,
+        "SLEEP.HIBERNATE": 0,
+        "DISK.TIMEOUT": 0,
+        "WIRELESS.POWER": 0,
+        "PCIE.ASPM": 0,
+        "USB.SUSPEND": 0,
+        "DESKTOP.SLIDESHOW": 0
+      },
+      "dc": {
+        "PROC.MIN": 20,
+        "PROC.MAX": 100,
+        "PROC.BOOST": 2,
+        "VIDEO.TIMEOUT": 300,
+        "VIDEO.BRIGHTNESS": 70,
+        "SLEEP.TIMEOUT": 900,
+        "SLEEP.HIBERNATE": 0,
+        "DISK.TIMEOUT": 0,
+        "WIRELESS.POWER": 2,
+        "PCIE.ASPM": 0,
+        "USB.SUSPEND": 0,
+        "DESKTOP.SLIDESHOW": 1,
+        "MEDIA.VIDEOPLAYBACK": 1
+      },
+      "oem": {
+        "OEM.INTEL_GFX": {
+          "ac": 2,
+          "dc": 2,
+          "requires": "intel-gpu"
+        },
+        "OEM.LENOVO_PM_EVENT": {
+          "ac": 1,
+          "dc": 1,
+          "requires": "lenovo"
+        }
+      },
+      "configKey": "SchemeGame",
+      "desc": "CPU 不降频 · 屏幕常亮 · 硬盘/USB/PCIe 不休眠 · 能效偏好拉满"
+    },
+    "ai": {
+      "label": "办公模式",
+      "labelEn": "Work",
+      "schemeName": "PowerConsole·Work",
+      "baseScheme": "highperf",
+      "ac": {
+        "PROC.MIN": 20,
+        "PROC.MAX": 100,
+        "PROC.BOOST": 2,
+        "PROC.EPP": 33,
+        "VIDEO.TIMEOUT": 900,
+        "VIDEO.BRIGHTNESS": 100,
+        "SLEEP.TIMEOUT": 1800,
+        "SLEEP.HIBERNATE": 0,
+        "DISK.TIMEOUT": 0,
+        "WIRELESS.POWER": 0,
+        "PCIE.ASPM": 0,
+        "USB.SUSPEND": 0,
+        "DESKTOP.SLIDESHOW": 0
+      },
+      "dc": {
+        "PROC.MIN": 20,
+        "PROC.MAX": 100,
+        "PROC.BOOST": 2,
+        "PROC.EPP": 50,
+        "VIDEO.TIMEOUT": 600,
+        "VIDEO.BRIGHTNESS": 70,
+        "SLEEP.TIMEOUT": 900,
+        "SLEEP.HIBERNATE": 0,
+        "DISK.TIMEOUT": 1200,
+        "WIRELESS.POWER": 2,
+        "PCIE.ASPM": 0,
+        "USB.SUSPEND": 0,
+        "DESKTOP.SLIDESHOW": 1,
+        "MEDIA.VIDEOPLAYBACK": 1
+      },
+      "oem": {
+        "OEM.INTEL_GFX": {
+          "ac": 1,
+          "dc": 1,
+          "requires": "intel-gpu"
+        },
+        "OEM.LENOVO_PM_EVENT": {
+          "ac": 0,
+          "dc": 0,
+          "requires": "lenovo"
+        }
+      },
+      "configKey": "SchemeAI",
+      "desc": "CPU 上限 100% + 平衡能效 · 15 分钟息屏 · 够快又安静"
+    },
+    "saver": {
+      "label": "省电模式",
+      "labelEn": "Battery Saver",
+      "schemeName": "PowerConsole·Saver",
+      "baseScheme": "powersaver",
+      "dcRequiresBattery": true,
+      "ac": {
+        "PROC.MAX": 80,
+        "PROC.BOOST": 0,
+        "VIDEO.TIMEOUT": 600,
+        "VIDEO.BRIGHTNESS": 75,
+        "SLEEP.TIMEOUT": 1800,
+        "SLEEP.HIBERNATE": 0,
+        "SLEEP.RTCWAKE": 0,
+        "DISK.TIMEOUT": 900,
+        "WIRELESS.POWER": 1,
+        "PCIE.ASPM": 1,
+        "USB.SUSPEND": 0
+      },
+      "dc": {
+        "PROC.MAX": 60,
+        "PROC.BOOST": 0,
+        "VIDEO.TIMEOUT": 180,
+        "VIDEO.BRIGHTNESS": 60,
+        "SLEEP.TIMEOUT": 900,
+        "SLEEP.HIBERNATE": 3600,
+        "SLEEP.RTCWAKE": 0,
+        "DISK.TIMEOUT": 600,
+        "WIRELESS.POWER": 3,
+        "PCIE.ASPM": 2,
+        "USB.SUSPEND": 0,
+        "BATTERY.LOWLEVEL": 10,
+        "BATTERY.LOWACTION": 1
+      },
+      "oem": {
+        "OEM.INTEL_GFX": {
+          "ac": 0,
+          "dc": 0,
+          "requires": "intel-gpu"
+        },
+        "OEM.LENOVO_PM_EVENT": {
+          "ac": 2,
+          "dc": 2,
+          "requires": "lenovo"
+        }
+      },
+      "configKey": "SchemeSaver",
+      "desc": "限制 CPU 上限 · 快速息屏 · 可同时把程序切集显"
+    }
+  },
+  "_enums": {
+    "PROC.BOOST": "0=禁用 1=已启用 2=主动 3=高效启用",
+    "PROC.EPP": "0=最重性能 33=平衡(插电) 50=偏省电(电池) 100=最省电",
+    "VIDEO.TIMEOUT/SLEEP.TIMEOUT/DISK.TIMEOUT/SLEEP.HIBERNATE": "秒；0=从不",
+    "WIRELESS.POWER": "0=最高性能 1=低 2=中 3=最高省电",
+    "PCIE.ASPM": "0=关 1=中 2=最高省电",
+    "USB.SUSPEND": "0=禁用选择性暂停 1=启用（外接硬盘建议 0）",
+    "BUTTONS.LID": "0=不操作 1=睡眠 2=休眠 3=关机",
+    "BATTERY.LOWACTION": "0=不操作 1=睡眠 2=休眠 3=关机",
+    "DESKTOP.SLIDESHOW": "0=可用 1=暂停",
+    "MEDIA.VIDEOPLAYBACK": "0=画质优先 1=均衡 2=省电优先",
+    "OEM.INTEL_GFX": "0=最长续航 1=平衡 2=最高性能",
+    "OEM.LENOVO_PM_EVENT": "0=未定义 1=High 2=省电"
+  }
+}
