@@ -2,6 +2,11 @@
 logs/
 config/settings.json
 config/gpu-backup.json
+config/process-rules.json
+config/process-backup.json
+config/auto-rules.json
+config/auto-state.json
+config/auto-stop.flag
 *.log
 
 # 个人环境
