@@ -1,0 +1,26 @@
+name: 自检
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  self-check:
+    name: 语法与只读自检（Windows PowerShell 5.1）
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 运行 tests/Run-Tests.ps1
+        shell: powershell
+        run: ./tests/Run-Tests.ps1
+
+      - name: 版本与命令行冒烟
+        shell: powershell
+        run: |
+          ./PowerConsole.ps1 -Status
+          ./PowerConsole.ps1 -ProcList
+          ./PowerConsole.ps1 -AutoStatus

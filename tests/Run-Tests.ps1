@@ -72,7 +72,9 @@ Check "普通进程不被排除" (-not (Test-ProcExcluded "cs2.exe"))
 Check "优先级档位齐全" (@($Global:PRIO_LEVELS).Count -eq 6)
 Check "自动规则默认值" ((New-DefaultAutoRules).powerLine.ac -eq "game")
 Check "空闲秒数可读" ((Get-IdleSeconds) -ge 0)
-Check "前台进程可读" ([bool](Get-ForegroundProcessName))
+$fgOk = $true
+try { $null = Get-ForegroundProcessName } catch { $fgOk = $false }
+Check "前台进程接口可用" $fgOk
 Check "守护状态可查" ($null -ne (Test-AutoDaemonRunning))
 
 Write-Host ""
