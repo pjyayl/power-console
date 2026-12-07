@@ -28,7 +28,7 @@
     $BODY_PAD = 16           # 内容区上下内边距
     # 内容区所需高度（不含页眉页脚）。实际值在控件排布完成后由 $y 重算，
     # 这里给一个略大的初值，确保首帧不会先压缩再撑开
-    $BODY_H   = 830
+    $BODY_H   = 910
 
     # ---------- 窗口高度自适应：屏幕放不下时压缩，放得下就完整显示 ----------
     # 工作区取"记忆位置所在的那块屏"，没有记忆时退回主屏。
@@ -235,6 +235,28 @@
         Refresh-Status
         if ($fail -gt 0) { Set-Toast ("已恢复平衡模式，但有 " + $fail + " 项未生效") "warn" }
         else { Set-Toast ("已恢复平衡模式 · " + (Get-Date -Format "HH:mm:ss")) "ok" }
+    } | Out-Null
+    $y += 42 + 14
+
+    # ---------- 进程管理 ----------
+    New-SectionHeader -Parent $content -Text "进程管理" -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 22) -Accent $T.AI | Out-Null
+    $y += 24
+
+    $procRuleCount = @((Load-ProcessRules).items).Count
+    $procRight = if ($procRuleCount -gt 0) { "" + $procRuleCount + " 条规则" } else { "未设置" }
+    New-ActionRow -Parent $content -Icon "gauge" -Text "管理进程优先级与核心分配（逐个设置）" -Right $procRight `
+        -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 42) -Accent $T.AI -OnClick {
+        Show-ProcessManager
+    } | Out-Null
+    $y += 42 + 6
+
+    $autoRules = Load-AutoRules
+    $autoRunning = Test-AutoDaemonRunning
+    $autoRight = if (-not $autoRules.enabled) { "未启用" } elseif ($autoRunning) { "运行中" } else { "守护未启动" }
+    New-ActionRow -Parent $content -Icon "refresh" -Text "自动切换（插电 / 电池 / 指定程序 / 空闲）" -Right $autoRight `
+        -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 42) -Accent $T.Teal -OnClick {
+        Show-AutoSwitcher
+        Refresh-Status
     } | Out-Null
     $y += 42 + 14
 

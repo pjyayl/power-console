@@ -57,5 +57,23 @@ $entry = Join-Path $root "PowerConsole.ps1"
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $entry -Verify
 if ($LASTEXITCODE -ne 0) { $fail++ }
 
+Write-Host "5) 进程 / 自动切换模块（只读检查）" -ForegroundColor Cyan
+if (-not ("NativeApi" -as [type])) {
+    foreach ($f in @("00-Bootstrap", "10-Storage", "20-Power", "30-Modes", "45-Process", "80-Auto")) {
+        . (Join-Path $root ("src\" + $f + ".ps1"))
+    }
+}
+$topo = Get-CpuTopology
+Check "CPU 拓扑可读" (($topo.AllMask -ne 0) -and ($topo.Logical -gt 0)) ("logical=" + $topo.Logical)
+Check "核心字符串解析" (@(ConvertFrom-CoreString "0-3,8,10-11").Count -eq 7)
+Check "掩码往返一致" ((Format-CoreList -Mask (ConvertTo-CoreMask -Cores @(0, 1, 2, 3, 8, 10, 11))) -eq "0-3,8,10-11")
+Check "系统关键进程被排除" (Test-ProcExcluded "lsass.exe")
+Check "普通进程不被排除" (-not (Test-ProcExcluded "cs2.exe"))
+Check "优先级档位齐全" (@($Global:PRIO_LEVELS).Count -eq 6)
+Check "自动规则默认值" ((New-DefaultAutoRules).powerLine.ac -eq "game")
+Check "空闲秒数可读" ((Get-IdleSeconds) -ge 0)
+Check "前台进程可读" ([bool](Get-ForegroundProcessName))
+Check "守护状态可查" ($null -ne (Test-AutoDaemonRunning))
+
 Write-Host ""
 if ($fail -eq 0) { Write-Host "全部通过" -ForegroundColor Green } else { Write-Host ("失败 " + $fail + " 项") -ForegroundColor Red; exit 1 }

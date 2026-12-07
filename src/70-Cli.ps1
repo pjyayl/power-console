@@ -18,7 +18,51 @@ function Get-SettingValue {
 }
 
 function Invoke-Cli {
-    param([string]$Mode, [switch]$Status, [switch]$Verify, [switch]$Quiet)
+    param([string]$Mode, [switch]$Status, [switch]$Verify, [switch]$Quiet,
+          [switch]$ProcList, [switch]$ProcApply, [switch]$AutoStatus)
+
+    if ($AutoStatus) {
+        $r = Load-AutoRules
+        $running = Test-AutoDaemonRunning
+        $st = Get-AutoState
+        Write-Cli ""
+        Write-Cli "自动切换" "Cyan"
+        Write-Cli ("  总开关   : " + $(if ($r.enabled) { "启用" } else { "关闭" }))
+        Write-Cli ("  插电 →   : " + (Get-ModeLabel ([string]$r.powerLine.ac)))
+        Write-Cli ("  电池 →   : " + (Get-ModeLabel ([string]$r.powerLine.dc)))
+        $idleMin = [int]$r.idle.minutes
+        if ($idleMin -gt 0) { Write-Cli ("  空闲 " + $idleMin + " 分钟 → : " + (Get-ModeLabel ([string]$r.idle.mode))) }
+        else { Write-Cli "  空闲切换 : 关" }
+        Write-Cli ("  程序规则 : " + @($r.processes).Count + " 条")
+        foreach ($p in @($r.processes)) { Write-Cli ("    " + ([string]$p.exe).PadRight(28) + " → " + (Get-ModeLabel ([string]$p.mode))) }
+        Write-Cli ("  后台守护 : " + $(if ($running) { "运行中" } else { "未运行（PowerConsole.ps1 -AutoDaemon 或界面里启动）" }))
+        if ($st -and $st.at) { Write-Cli ("  最近判定 : " + $st.at + "  " + $st.lastReason + " → " + $st.lastMode) }
+    }
+
+
+    if ($ProcList) {
+        $rules = Load-ProcessRules
+        $topo = Get-CpuTopology
+        Write-Cli ""
+        Write-Cli ("进程规则（本机 " + $topo.Logical + " 个逻辑处理器）: " + @($rules.items).Count + " 条") "Cyan"
+        if (@($rules.items).Count -eq 0) { Write-Cli "  还没有保存任何规则，在图形界面 → 进程管理 里添加" "DarkGray" }
+        foreach ($it in @($rules.items)) {
+            $mask = [uint64]0
+            if ($it.cores -and @($it.cores).Count -gt 0) { $mask = ConvertTo-CoreMask -Cores @($it.cores) }
+            $coreText = if ($mask -ne 0) { Format-CoreList -Mask $mask } else { "-" }
+            $pLabel = if ($it.priority) { (Get-PriorityLevel -Key $it.priority).Label } else { "-" }
+            Write-Cli ("  " + ([string]$it.exe).PadRight(28) + "优先级=" + $pLabel.PadRight(6) + " 核心=" + $coreText.PadRight(18) + " " + (Get-ProcessRuleStatus -Rule $it))
+        }
+    }
+
+    if ($ProcApply) {
+        $r = Apply-AllProcessRules
+        if ($r.Rules -eq 0) { Write-Cli "没有可应用的进程规则" "DarkYellow" }
+        elseif ($r.Fail -gt 0) { Write-Cli ("已应用 " + $r.Ok + " 个实例，失败 " + $r.Fail + " 个（提权进程需管理员）") "Yellow" }
+        else { Write-Cli ("已按 " + $r.Rules + " 条规则应用 " + $r.Ok + " 个实例") "Green" }
+    }
+
+    if ($ProcList -or $ProcApply -or $AutoStatus) { return }
 
     if ($Mode) {
         $fail = Apply-Mode $Mode

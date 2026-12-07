@@ -77,6 +77,33 @@ powershell -ExecutionPolicy Bypass -File .\PowerConsole.ps1
 
 ---
 
+## 进程优先级与核心分配
+
+电源方案管的是「整套系统怎么省电」，但同一个方案里**哪个程序能多拿 CPU** 是另一回事。这一页把某个程序的优先级和 CPU 核心固定下来，规则存在 `config/process-rules.json`，按 exe 名匹配（程序升级换路径也认）。
+
+- **优先级**：低 / 低于正常 / 正常 / 高于正常 / 高 / 实时。前台游戏设「高」，后台下载、同步、录屏压到「低于正常」。
+- **核心分配**：全部核心 / 性能核 / 能效核 / 自定义编号（如 `0-3,8,10-11`）。混合架构（Intel 12 代以后、部分 AMD）会按系统标记自动分出性能核与能效核，把后台程序赶到能效核上，前台程序独享性能核。
+- **不误伤系统**：`csrss`、`lsass`、`svchost`、`dwm` 等关键进程不出现在列表里，也不允许设置。
+- **可还原**：第一次改某个程序前会记录它原来的优先级与亲和性，点「还原上次设置」一键退回。
+
+改动只作用于正在运行的实例；程序重启后点「全部应用」重新套一遍（用下面的自动切换守护则会在它启动时自动套）。
+
+## 自动切换
+
+按条件自动切模式，规则在 `config/auto-rules.json`：
+
+| 条件 | 举例 |
+|---|---|
+| 插电 / 电池 | 插电 → 游戏模式，电池 → 省电模式 |
+| 指定程序在前台 | 启动 `cs2.exe` → 游戏模式，退出后回落到插电/电池规则 |
+| 空闲 | 10 分钟无操作 → 省电模式 |
+
+点「启动守护」后，后台常驻一个小进程（托盘图标，内存约 30 MB），关掉控制台也继续工作；勾选「开机自动启动守护」随系统启动。托盘菜单可以暂停、打开控制台、退出。
+
+只有**触发条件变化**时才切换，不会每 3 秒重写注册表；你手动切了模式，只要条件没变就不会被立刻改回去。
+
+---
+
 ## 命令行用法（可做快捷键 / 计划任务）
 
 ```powershell
@@ -87,6 +114,10 @@ powershell -ExecutionPolicy Bypass -File .\PowerConsole.ps1
 .\PowerConsole.ps1 -Mode balanced  # 回到系统平衡
 .\PowerConsole.ps1 -Status         # 看当前方案
 .\PowerConsole.ps1 -Verify         # 自检：按 modes.json 核对注册表实际值
+.\PowerConsole.ps1 -ProcList       # 列出进程规则与当前生效状态
+.\PowerConsole.ps1 -ProcApply      # 把所有进程规则重新套一遍（可放开机任务）
+.\PowerConsole.ps1 -AutoStatus     # 看自动切换规则与后台守护状态
+.\PowerConsole.ps1 -AutoDaemon     # 前台启动自动切换守护（一般由界面/开机项拉起）
 ```
 
 `-Status` 输出示例：
@@ -157,7 +188,7 @@ OEM 两项放在 `oem` 段，并带 `requires`：`"intel-gpu"` 或 `"lenovo"`。
 
 ## 它做了什么、没做什么
 
-**做**：读写 Windows 电源方案的注册表项（通过 `powercfg`），以及 `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`（显卡首选项）。
+**做**：读写 Windows 电源方案的注册表项（通过 `powercfg`）、`HKCU\Software\Microsoft\DirectX\UserGpuPreferences`（显卡首选项），以及进程的优先级与处理器亲和性（`OpenProcess` + `SetPriorityClass` / `SetProcessAffinityMask`）。
 
 **没做**：不碰 GPU 功耗墙和风扇曲线——那由厂商工具（如联想 Vantage 的「野兽模式」）或 BIOS 决定。电源方案只能影响 CPU 调度与各类超时，改不了显卡能跑多少瓦。
 
@@ -169,6 +200,9 @@ OEM 两项放在 `oem` 段，并带 `requires`：`"intel-gpu"` 或 `"lenovo"`。
 - 需要 Windows PowerShell 5.1；PowerShell 7 下 `Add-Type -AssemblyName System.Windows.Forms` 需额外加载，未做适配。
 - 界面文案目前为中文；英文界面见 roadmap。
 - 部分设置（如现代待机的 S0 行为）由固件决定，电源方案改不了。
+- 核心分配走 Windows 处理器亲和性，逻辑处理器超过 64 个的机型只覆盖第一组（消费级平台不受影响）。
+- 「实时」优先级需要管理员权限，且可能饿死系统进程，不建议日常使用。改提权进程（以管理员身份运行的程序）需要本工具也以管理员身份启动。
+- 进程改动不持久：程序重启后要重新应用，所以建议配合自动切换守护使用。
 
 ---
 
@@ -198,10 +232,16 @@ src/
   20-Power.ps1            日志、powercfg 封装、方案发现、GUID 映射表
   30-Modes.ps1            由 modes.json 驱动的模式应用器 + 安全基线
   40-Gpu.ps1              显卡首选项、备份/还原、显卡占用采集
+  45-Process.ps1          进程优先级 / 核心分配（规则、备份、应用）
   50-Ui.ps1               自绘控件（图标、卡片、按钮、主题切换）
+  55-UiProcess.ps1        进程管理窗口
+  56-UiAuto.ps1           自动切换设置窗口
   60-Main.ps1             主窗口
-  70-Cli.ps1              -Status / -Verify / -Mode 实现
+  70-Cli.ps1              -Status / -Verify / -Mode / -Proc* / -Auto* 实现
+  80-Auto.ps1             自动切换引擎 + 托盘守护
 config/modes.json         三档全部参数（你要改的就是这个）
+config/process-rules.json 进程优先级/核心规则（界面生成）
+config/auto-rules.json    自动切换规则（界面生成）
 tests/Run-Tests.ps1       静态检查 + 调用 -Verify
 docs/DESIGN.md            设计取舍与踩过的坑
 ```
