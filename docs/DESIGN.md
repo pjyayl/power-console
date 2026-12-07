@@ -70,3 +70,65 @@ Windows PowerShell 5.1 对**无 BOM** 的文件按系统 ANSI（中文系统是 
 ## 10. 不要只抽单个函数做"无害验证"
 
 带副作用的脚本里，主函数依赖一堆辅助函数。只把主函数抽出来跑，会触发"找不到目标就重建"的分支，可能删掉用户已有的方案。要函数级验证就抽全依赖闭包并把写操作桩掉，或者直接走真实 GUI/CLI 路径。
+
+## 11. 进程优先级用亲和性掩码，不用 CPU Sets
+
+`SetProcessDefaultCpuSets`（Win10 1709+）比亲和性更灵活，能跨 processor group，但要先用 `GetSystemCpuSetInformation` 把 system CPU set ID 映射回逻辑核编号，实现量翻倍，还得处理"进程已用 CPU Sets 时亲和性被忽略"的优先关系。
+
+`SetProcessAffinityMask` 是老 API，效果对大多数进程一致（线程只能跑在掩码内的核上），而且设完能直接 `GetProcessAffinityMask` 读回来验证——这比"相信 API 返回值"可靠。
+
+已知边界：掩码是 64 位，逻辑处理器超过 64 的机型只能覆盖 group 0。消费级平台不受影响，文档里写清楚。
+
+## 12. 性能核 / 能效核不写死核号
+
+混合架构的核编号随机型变。同样是 Ultra 9 285H，不同 BIOS 下 P 核未必是 0–5 号。
+
+做法是 `GetLogicalProcessorInformationEx(RelationProcessorCore)` 逐核读 `EfficiencyClass`，按 class 分组：class 最小的组是性能核，更大的组是能效核 / 低功耗核。本机实测 16 个逻辑处理器分成 10 + 6 两组（class 0 / class 1），和厂商标称的 6P+8E+2LP 对不上——所以 UI 只显示"系统标记的 N 核 + 核号"，不写"P 核 / E 核"这种容易被当真的事实断言。
+
+副作用：非混合架构（AMD 全系、Intel 11 代及以前）只有一个 class，界面就只剩"全部核心"，自定义编号仍然可用。
+
+结构体偏移踩过一次坑：`SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` 的 `Relationship` 和 `Size` 都是 4 字节（`DWORD`），不是 2 字节；按 `WORD` 读会让 `Size` 变成 0，循环第一轮就 `break`，返回空集合而不报错——表现是"混合架构却分不出性能核"。写 P/Invoke 前先把缓冲区头几十字节打出来对一遍。
+
+## 13. 规则按 exe 名匹配，不按完整路径
+
+程序升级经常换目录（`AppData/Local/Programs/<app>/app-1.2.3/`、Steam 库迁移），按完整路径存的规则升级后全部失效。
+
+代价是同名 exe 在不同路径会被一起改（比如两个不同版本的同名程序）。同名通常就是同一程序的多实例，可以接受；界面上把路径显示出来，用户能自己判断。
+
+## 14. 自动切换用轮询，不用 SystemEvents
+
+`Microsoft.Win32.SystemEvents::PowerModeChanged` 要消息循环配合 `Register-ObjectEvent` 队列，在无窗体的守护进程里还得额外 pump 事件，出错时静默不触发。
+
+改成 3 秒轮询：`GetSystemPowerStatus` 读电源线状态、`GetLastInputInfo` 算空闲、`GetForegroundWindow` 取前台 exe。插拔电源本身是秒级需求，3 秒延迟无感；三个判断集中在同一个 tick 里，出问题只有一个地方要看。
+
+代价是每 3 秒一次轻量 API 调用，实测 CPU 占用可忽略。
+
+## 15. 守护进程独立于主界面
+
+主窗口是 `ShowDialog()` 模态跑的，关窗脚本就结束。如果把托盘图标和定时器放在主窗口里，用户一关窗口自动切换就停了——而绝大多数时候用户根本不打开这个窗口。
+
+所以守护是独立进程（`PowerConsole.ps1 -AutoDaemon`），自带 `NotifyIcon` 和 `Timer`，主界面只负责写规则 JSON；守护每个 tick 重新读文件，改完规则立刻生效，不用重启。
+
+几个必须的细节：
+
+- **单实例**用命名 Mutex `Local\PowerConsoleAutoDaemon`，`WaitOne(0)` 抢不到就自己退出，避免开机项和手动启动各跑一份。
+- **停止用 flag 文件**，不杀进程：杀进程会留下写了一半的 state 文件，也来不及把托盘图标撤掉。
+- 守护启动写 state 时要**保留旧的 `lastTrigger`**，否则一启动就把当前条件当成新事件，再切一次。
+
+## 16. 触发去重：`key = 触发原因 + 目标模式`
+
+每 3 秒评估一次，如果无条件应用，用户手动切了模式会在 3 秒内被改回去，注册表也被反复重写。
+
+state 里记 `lastTrigger`（例如 `插电|game`、`前台 cs2.exe|game`），相同就跳过；只有"换了触发原因"或"目标模式变了"才动手。
+
+副作用：手动切走再切回同一个模式，守护不会纠正。这个取舍是对的——自动逻辑不该跟人抢方向盘。
+
+## 17. UI 验证分三层，缺一层就会漏
+
+- **渲染层**：`PrintWindow` 抓窗口位图（被别的窗口遮挡也能抓到），确认布局、有没有滚动条、底部按钮在不在。
+- **交互层**：在窗口内用 Timer 驱动控件——选中某行 → 改两个下拉 → `PerformClick()` 保存 → 把结果写文件，确认事件真的绑上了。
+- **系统层**：另起一个靶子进程，设优先级/亲和性后回读 `GetPriorityClass` 和 `GetProcessAffinityMask`，确认值真的落到了内核对象上。
+
+只做第一层，会把"控件画出来了但事件没绑"当成通过；只做第三层，会把"布局错乱/按钮被盖住"漏掉。三层都过才算完成。
+
+截图还有个具体坑：内容比可视区高 2px 就会冒出滚动条，截出来的图不好看也不真实。截图时把窗口临时加高 10px 再抓，不要为此改布局代码。
