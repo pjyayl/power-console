@@ -1,4 +1,10 @@
-﻿function Ensure-GpuRegKey {
+﻿# 显卡偏好注册表位置：HKCU 下没有 "Windows" 这一层（见 docs/DESIGN.md），
+# 写成 HKCU:\Software\Microsoft\Windows\...\UserGpuPreferences 会永远读不到也写不进。
+$GPU_PREF_REG     = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
+# 系统目录里的程序不给设偏好：改了也只会拖慢系统组件，还会污染偏好表
+$EXCLUDE_PATTERNS = @("\Windows\System32\", "\Windows\SysWOW64\")
+
+function Ensure-GpuRegKey {
     if (-not (Test-Path $GPU_PREF_REG)) { New-Item -Path $GPU_PREF_REG -Force | Out-Null }
 }
 

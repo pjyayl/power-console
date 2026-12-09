@@ -27,17 +27,28 @@ $items = @("PowerConsole.ps1", "Start-PowerConsole.ps1", "Create-Shortcut.ps1", 
 foreach ($it in $items) {
     $p = Join-Path $src $it
     if (-not (Test-Path -LiteralPath $p)) { Write-Host ("  跳过（不存在）: " + $it) -ForegroundColor DarkYellow; continue }
-    if ($it -eq "config" -or $it -eq "src" -or $it -eq "assets") {
+    if ($it -eq "config") {
+        # 配置文件只在目标不存在时复制：-Recurse -Force 覆盖会冲掉用户手改过的
+        # modes.json（三档参数）与 settings.json（已创建的方案 GUID）。
+        $dstCfg = Join-Path $InstallDir "config"
+        New-Item -ItemType Directory -Path $dstCfg -Force | Out-Null
+        foreach ($cf in @(Get-ChildItem -LiteralPath $p -File)) {
+            $dst = Join-Path $dstCfg $cf.Name
+            if (Test-Path -LiteralPath $dst) {
+                Write-Host ("  保留已有配置: config\" + $cf.Name) -ForegroundColor DarkYellow
+            } else {
+                Copy-Item -LiteralPath $cf.FullName -Destination $dst -Force
+            }
+        }
+    } elseif ($it -eq "src" -or $it -eq "assets") {
         Copy-Item -LiteralPath $p -Destination $InstallDir -Recurse -Force
     } else {
         Copy-Item -LiteralPath $p -Destination $InstallDir -Force
     }
 }
-# 安装后从干净状态开始（不带来源目录的运行日志与窗口位置）
-foreach ($f in @("config\settings.json", "logs\console.log")) {
-    $p = Join-Path $InstallDir $f
-    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
-}
+# 安装后只清日志；配置必须留着（settings.json 记着已创建的电源方案 GUID，删了就得重建）
+$oldLog = Join-Path $InstallDir "logs\console.log"
+if (Test-Path -LiteralPath $oldLog) { Remove-Item -LiteralPath $oldLog -Force -ErrorAction SilentlyContinue }
 Write-Host "  文件已复制" -ForegroundColor Green
 
 # --- 快捷方式 ---

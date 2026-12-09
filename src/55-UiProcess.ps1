@@ -11,7 +11,9 @@ function Get-ProcessManagerData {
     $rules = Load-ProcessRules
     $ruleMap = @{}
     foreach ($it in @($rules.items)) {
-        if ($it.exe) { $ruleMap[$it.exe.ToLowerInvariant()] = $it }
+        # 键统一用不含扩展名的小写名：规则里存 "game.exe"，Get-Process 给的是 "game"，
+        # 旧版两边各用各的写法，运行中的程序永远匹配不到规则。
+        if ($it.exe) { $ruleMap[(Get-ProcessRuleKey $it.exe)] = $it }
     }
 
     $byName = @{}
@@ -19,7 +21,7 @@ function Get-ProcessManagerData {
         foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
             if (-not $p.Path) { continue }
             if ($p.Path -notlike "*.exe") { continue }
-            $k = $p.ProcessName.ToLowerInvariant()
+            $k = Get-ProcessRuleKey $p.ProcessName
             if (-not $byName.ContainsKey($k)) { $byName[$k] = @() }
             $byName[$k] += $p
         }
@@ -364,11 +366,12 @@ function Show-ProcessManager {
         $cores = @()
         if ($cItem -and $cItem.Key -eq "custom") {
             $seed = if ($mask -ne 0) { Format-CoreList -Mask $mask } else { "0-3" }
-            $input = [Microsoft.VisualBasic.Interaction]::InputBox(
+            # 变量名不能叫 $input —— 那是 PowerShell 的自动变量（管道输入枚举器）
+            $coreSpec = [Microsoft.VisualBasic.Interaction]::InputBox(
                 ("输入要使用的核心编号（0-" + ($Global:ProcMgrTopoLogical - 1) + "）。`r`n例：0-3,8,10-11"),
                 "自定义核心分配", $seed)
-            if ([string]::IsNullOrWhiteSpace($input)) { return }   # 取消 → 不动
-            $cores = @(ConvertFrom-CoreString -Text $input)
+            if ([string]::IsNullOrWhiteSpace($coreSpec)) { return }   # 取消 → 不动
+            $cores = @(ConvertFrom-CoreString -Text $coreSpec)
             if ($cores.Count -eq 0) {
                 [void][System.Windows.Forms.MessageBox]::Show("没有识别到有效的核心编号（可用范围 0-" + ($Global:ProcMgrTopoLogical - 1) + "）。", "提示")
                 return

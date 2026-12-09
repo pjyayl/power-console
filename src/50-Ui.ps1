@@ -842,12 +842,8 @@ function Show-GpuManager {
                 $sub2.Font = $Global:F.Tiny
             } catch { }
             [void]$lv.Items.Add($item)
-            # ListView 的 Checked 必须在加入 Items 之后设置才生效
-            $hit = $false
-            foreach ($kw in $likely) { if ($pn -like ("*" + $kw + "*")) { $hit = $true; break } }
-            if ($hit -and $pref -ne "集显(省电)") {
-                try { $item.Checked = $true } catch { }
-            }
+            # 默认一律不勾选：按关键词预勾选会让一次点击改写几十个程序的显卡偏好，
+            # 误触代价太大。推荐项改为显式按钮（见下方「勾选推荐项」）。
         }
     }
 
@@ -871,6 +867,26 @@ function Show-GpuManager {
     $c0 = 0
     foreach ($it in $lv.Items) { if ($it.Checked) { $c0++ } }
     $stat.Text = "共 " + $lv.Items.Count + " 个程序，已勾选 " + $c0 + " 个"
+
+    # 推荐项 = 关键词命中的轻量应用（聊天/办公/浏览器/编辑器）。
+    # 只负责"勾选"，真正生效仍要用户再点「所选切到集成显卡」，保留人工确认。
+    $btnRec = New-GhostButton -Parent $form -Text "勾选推荐项（轻量应用）" -X (P 560) -Y (P 500) -W (P 236) -H (P 32) -OnClick {
+        $n = 0
+        $cnt = [Math]::Min($Global:GpuMgrList.Items.Count, $Global:GpuMgrPaths.Count)
+        for ($i = 0; $i -lt $cnt; $i++) {
+            $it = $Global:GpuMgrList.Items[$i]
+            if ($it.Checked) { continue }
+            $pn = $exeMap[$Global:GpuMgrPaths[$i]]
+            if (-not $pn) { continue }
+            $hit = $false
+            foreach ($kw in $likely) { if ($pn -like ("*" + $kw + "*")) { $hit = $true; break } }
+            if (-not $hit) { continue }
+            if ((Get-GpuPreferenceLabel -ExePath $Global:GpuMgrPaths[$i]) -eq "集显(省电)") { continue }
+            try { $it.Checked = $true; $n++ } catch { }
+        }
+        Set-Toast ("已勾选 " + $n + " 个推荐项，确认后再点「所选切到集成显卡」") "info"
+    }
+    $btnRec.Anchor = "Bottom,Right"
 
     $btnA = New-ActionRow -Parent $form -Icon "chip" -Text "所选切到集成显卡" -Right "" -X (P 24) -Y (P 536) -W (P 246) -H (P 44) -Accent $T.Saver -OnClick {
         $n = 0

@@ -86,7 +86,6 @@ $GUID_SUB_DESKTOP_BG  = "0d7dbae2-4294-402a-ba8e-26777e8488cd"   # 桌面背景�
 $GUID_SUB_MULTIMEDIA  = "9596fb26-9850-41fd-ac3e-f7c3c00afd4b"   # 多媒体设置
 $GUID_SUB_INTEL_GFX   = "44f3beca-a7c0-460e-9df2-bb8b99e0cba6"   # Intel(R) 显卡电源策略
 $GUID_SET_INTEL_GFX   = "3619c3f2-afb2-4afc-b0e9-e7fef372de36"   # 0=最长续航 1=平衡 2=最高性能
-$GUID_SET_LENOVO_PM   = "6475d9c7-367e-4832-bce2-4c28b9d7e126"   # Lenovo 进程管理 0=关 1=开
 $GUID_SET_LENOVO_PME  = "71042a74-67c5-4a2d-9f50-dbf79f9e4899"   # Lenovo 电源策略事件 0=未定义 1=High 2=省电
 $GUID_SET_LIDACTION   = "5ca83367-6e45-459f-a27b-476b1d01c936"   # 合盖动作 0=不动作 1=睡眠 2=休眠 3=关机
 $GUID_SET_PBUTTON     = "7648efa3-dd9c-4e3e-b566-50f929386280"   # 电源按钮动作
@@ -276,7 +275,9 @@ function Get-HardwareProfile {
     } catch { }
     $intelGpu = $false
     try {
-        $intelGpu = [bool](Get-GpuList | Where-Object { $_.Name -match "Intel" })
+        # Get-GpuList 返回的是显卡名字符串数组（Select-Object -ExpandProperty Name），
+        # 不能再取 $_.Name —— 那样恒为 $null，Intel 机器会一直被判定为"无 Intel 显卡"。
+        $intelGpu = [bool](@(Get-GpuList) | Where-Object { $_ -match "Intel" })
     } catch { }
     return [PSCustomObject]@{ Lenovo = $lenovo; IntelGpu = $intelGpu }
 }

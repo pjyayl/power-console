@@ -111,8 +111,11 @@ function Get-PriorityLevel {
 
 function Get-PriorityKeyFromValue {
     param([uint32]$Value)
+    # GetPriorityClass() 读取失败时返回 0；旧版把它映射成 "Normal"，
+    # 界面上于是把"读不到"显示成"正常"，掩盖了权限不足之类的问题。
+    if ($Value -eq 0) { return "" }
     foreach ($lv in $Global:PRIO_LEVELS) { if ($lv.Value -eq $Value) { return $lv.Key } }
-    return "Normal"
+    return ""
 }
 
 # ============================================================
@@ -153,13 +156,17 @@ function Get-CpuTopology {
         $list += @{ Class = [int]$k; Mask = $classes[$k]; Count = (Get-MaskCoreList -Mask $classes[$k]).Count }
     }
 
+    $maskAll = [uint64]($all -band $sysMask)
     $topo = @{
         Logical   = $logical
-        AllMask   = [uint64]($all -band $sysMask)
+        AllMask   = $maskAll
         SysMask   = [uint64]$sysMask
+        # 亲和性掩码按组 64 位：>64 逻辑核的机器只能用第 0 组。
+        # 界面文案必须按"真实可用的核数"说话，不能拿 Logical 冒充，否则显示与行为不符。
+        CoreCount = @(Get-MaskCoreList -Mask $maskAll).Count
         Classes   = $list
         HasHybrid = ($list.Count -gt 1)
-        Groups    = 1
+        Groups    = [int][Math]::Ceiling($logical / 64.0)
     }
     $Global:TopoCache = $topo
     return $topo
@@ -222,7 +229,7 @@ function Format-CoreList {
 function Get-CorePresets {
     $topo = Get-CpuTopology
     $presets = @()
-    $presets += @{ Key = "all"; Label = ("全部 " + $topo.Logical + " 核"); Mask = $topo.AllMask }
+    $presets += @{ Key = "all"; Label = ("全部 " + $topo.CoreCount + " 核"); Mask = $topo.AllMask }
     if ($topo.HasHybrid) {
         $names = @("性能核", "能效核", "低功耗核", "第四类核")
         $idx = 0
@@ -240,7 +247,7 @@ function Get-MaskLabel {
     param([uint64]$Mask)
     $topo = Get-CpuTopology
     if ($Mask -eq 0) { return "不改" }
-    if ($Mask -eq $topo.AllMask) { return ("全部 " + $topo.Logical + " 核") }
+    if ($Mask -eq $topo.AllMask) { return ("全部 " + $topo.CoreCount + " 核") }
     foreach ($p in (Get-CorePresets)) {
         if ($p.Mask -eq $Mask) { return $p.Label }
     }
@@ -300,6 +307,14 @@ function Test-ProcExcluded {
     return $false
 }
 
+# 规则键归一化：配置文件里存的是 "game.exe"，Get-Process 给的是 "game"。
+# 两侧必须用同一个键，否则运行中的程序永远匹配不到已保存的规则。
+function Get-ProcessRuleKey {
+    param([string]$Exe)
+    if (-not $Exe) { return "" }
+    return ([System.IO.Path]::GetFileNameWithoutExtension([string]$Exe)).ToLowerInvariant()
+}
+
 # ============================================================
 #  规则文件
 # ============================================================
@@ -335,9 +350,10 @@ function Save-ProcessRules {
 
 function Get-ProcessRule {
     param([string]$Exe)
+    $key = Get-ProcessRuleKey $Exe
     $rules = Load-ProcessRules
     foreach ($it in @($rules.items)) {
-        if ($it.exe -ieq $Exe) { return $it }
+        if ((Get-ProcessRuleKey $it.exe) -eq $key) { return $it }
     }
     return $null
 }
@@ -345,11 +361,12 @@ function Get-ProcessRule {
 function Set-ProcessRule {
     param([string]$Exe, [string]$Priority, [int[]]$Cores, [string]$Label)
     if (-not $Exe) { return $false }
+    $key = Get-ProcessRuleKey $Exe
     $rules = Load-ProcessRules
     $items = @()
     $found = $null
     foreach ($it in @($rules.items)) {
-        if ($it.exe -ieq $Exe) { $found = $it } else { $items += $it }
+        if ((Get-ProcessRuleKey $it.exe) -eq $key) { $found = $it } else { $items += $it }
     }
     if (-not $found) { $found = [PSCustomObject]@{ exe = $Exe } }
     $found | Add-Member -NotePropertyName priority -NotePropertyValue $Priority -Force
@@ -365,22 +382,39 @@ function Set-ProcessRule {
 
 function Remove-ProcessRule {
     param([string]$Exe)
+    $key = Get-ProcessRuleKey $Exe
     $rules = Load-ProcessRules
     $items = @()
-    foreach ($it in @($rules.items)) { if ($it.exe -ine $Exe) { $items += $it } }
+    foreach ($it in @($rules.items)) { if ((Get-ProcessRuleKey $it.exe) -ne $key) { $items += $it } }
     $rules.items = $items
     return (Save-ProcessRules -Rules $rules)
 }
 
 # 正在运行的实例（按 exe 名匹配，可能多个）
+# $Table 可选：批量应用时由 New-ProcessTable 预先建好，避免每条规则都重扫一遍进程表
 function Get-ProcessInstances {
-    param([string]$Exe)
-    $name = [System.IO.Path]::GetFileNameWithoutExtension($Exe)
+    param([string]$Exe, $Table)
+    $name = Get-ProcessRuleKey $Exe
+    if ($null -ne $Table) {
+        if ($Table.ContainsKey($name)) { return @($Table[$name]) }
+        return @()
+    }
     $out = @()
     foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
-        if ($p.ProcessName -ieq $name) { $out += $p }
+        if ((Get-ProcessRuleKey $p.ProcessName) -eq $name) { $out += $p }
     }
     return $out
+}
+
+# 一次枚举全部进程，按 exe 名分组：N 条规则共用一份快照
+function New-ProcessTable {
+    $t = @{}
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        $k = Get-ProcessRuleKey $p.ProcessName
+        if (-not $t.ContainsKey($k)) { $t[$k] = @() }
+        $t[$k] += $p
+    }
+    return $t
 }
 
 # ============================================================
@@ -388,9 +422,28 @@ function Get-ProcessInstances {
 # ============================================================
 function Save-ProcessBackup {
     param($Entries)
-    # 已有备份不覆盖：否则第二次操作会把「已被改过的值」当成原值存下来
-    if (Test-Path -LiteralPath $PROC_BACKUP_PATH) { return }
-    $obj = [PSCustomObject]@{ savedAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss"); items = @($Entries) }
+    # 按 exe 逐条合并：README 承诺"每个程序第一次改前记录原值"，
+    # 旧版整文件"有就跳过"导致第二个程序的原值永远记不下来、还原也没它。
+    $obj = Get-ProcessBackupInfo
+    if (-not $obj) {
+        $obj = [PSCustomObject]@{ savedAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss"); items = @() }
+    }
+    $items = @($obj.items)
+    $existing = @{}
+    foreach ($it in $items) {
+        if ($it -and $it.exe) { $existing[(Get-ProcessRuleKey $it.exe)] = $true }
+    }
+    $added = 0
+    foreach ($e in @($Entries)) {
+        if (-not $e -or -not $e.exe) { continue }
+        $k = Get-ProcessRuleKey $e.exe
+        if ($existing.ContainsKey($k)) { continue }   # 已有原值，绝不覆盖
+        $items += $e
+        $existing[$k] = $true
+        $added++
+    }
+    if ($added -eq 0) { return }
+    $obj | Add-Member -NotePropertyName items -NotePropertyValue $items -Force
     try {
         Write-TextFileSafe -Path $PROC_BACKUP_PATH -Text (($obj | ConvertTo-Json -Depth 5) + "`r`n") | Out-Null
     } catch { Write-Log ("保存进程备份失败: " + $_.Exception.Message) }
@@ -437,10 +490,13 @@ function Clear-ProcessBackup {
 # 对某个规则立即生效：对每个正在运行的实例设优先级/亲和性
 # 返回 @{ Ok; Fail; Running; Err }
 function Apply-ProcessRule {
-    param([string]$Exe, [switch]$SkipBackup)
-    $rule = Get-ProcessRule -Exe $Exe
-    if (-not $rule) { return @{ Ok = 0; Fail = 0; Running = 0; Err = "无规则" } }
-    $inst = @(Get-ProcessInstances -Exe $Exe)
+    param([string]$Exe, [switch]$SkipBackup, $Rule, $ProcTable)
+    # $Rule / $ProcTable 可预置：批量应用时不必每条规则重读一次规则文件、重扫一次进程表
+    # 注意：PowerShell 变量名大小写不敏感，参数 $Rule 与局部 $rule 是同一个变量，
+    # 这里统一用 $ruleItem，避免"自己给自己赋值"的歧义。
+    $ruleItem = if ($Rule) { $Rule } else { Get-ProcessRule -Exe $Exe }
+    if (-not $ruleItem) { return @{ Ok = 0; Fail = 0; Running = 0; Err = "无规则" } }
+    $inst = @(Get-ProcessInstances -Exe $Exe -Table $ProcTable)
     if ($inst.Count -eq 0) { return @{ Ok = 0; Fail = 0; Running = 0; Err = "" } }
 
     if (-not $SkipBackup) {
@@ -457,12 +513,12 @@ function Apply-ProcessRule {
 
     $ok = 0; $fail = 0; $lastErr = ""
     $cores = @()
-    if ($rule.cores) { $cores = @($rule.cores) }
+    if ($ruleItem.cores) { $cores = @($ruleItem.cores) }
     $mask = if ($cores.Count -gt 0) { ConvertTo-CoreMask -Cores $cores } else { [uint64]0 }
     foreach ($p in $inst) {
         $good = $true
-        if ($rule.priority) {
-            $r = Set-ProcessPriorityNative -ProcessId $p.Id -PriorityKey $rule.priority
+        if ($ruleItem.priority) {
+            $r = Set-ProcessPriorityNative -ProcessId $p.Id -PriorityKey $ruleItem.priority
             if ($r -ne 0) {
                 $good = $false; $lastErr = ("优先级 err=" + $r + "（提权进程需以管理员身份运行）")
             }
@@ -476,15 +532,16 @@ function Apply-ProcessRule {
         if ($good) { $ok++ } else { $fail++ }
     }
     if ($fail -gt 0) { Write-Log ("进程规则部分失败: " + $Exe + " - " + $lastErr) }
-    else { Write-Log ("进程规则已生效: " + $Exe + " 优先级=" + $rule.priority + " 核心=" + (Format-CoreList -Mask $mask) + " 实例=" + $inst.Count) }
+    else { Write-Log ("进程规则已生效: " + $Exe + " 优先级=" + $ruleItem.priority + " 核心=" + (Format-CoreList -Mask $mask) + " 实例=" + $inst.Count) }
     return @{ Ok = $ok; Fail = $fail; Running = $inst.Count; Err = $lastErr }
 }
 
 function Apply-AllProcessRules {
     $rules = Load-ProcessRules
     $ok = 0; $fail = 0
+    $table = New-ProcessTable      # 只枚举一次进程表，N 条规则共用
     foreach ($it in @($rules.items)) {
-        $r = Apply-ProcessRule -Exe $it.exe
+        $r = Apply-ProcessRule -Exe $it.exe -Rule $it -ProcTable $table
         $ok += $r.Ok
         $fail += $r.Fail
     }

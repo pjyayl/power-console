@@ -39,7 +39,7 @@ $ErrorActionPreference = "Continue"
 $Global:APP_ROOT = $PSScriptRoot
 if (-not $Global:APP_ROOT) { $Global:APP_ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path }
 
-$Global:APP_VERSION = "8.1.0"
+$Global:APP_VERSION = "8.1.1"
 
 foreach ($f in @("00-Bootstrap", "10-Storage", "20-Power", "30-Modes", "40-Gpu", "45-Process", "50-Ui", "55-UiProcess", "56-UiAuto", "60-Main", "70-Cli", "80-Auto")) {
     $p = Join-Path $Global:APP_ROOT ("src\" + $f + ".ps1")

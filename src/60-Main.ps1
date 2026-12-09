@@ -196,7 +196,7 @@
         -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 72) -Accent $T.Game -ModeKey "game" -OnClick {
         $fail = Apply-Mode "game"
         Refresh-Status
-        if ($fail -gt 0) { Set-Toast ((Get-ModeLabel "game") + "已应用，但有 " + $fail + " 项未生效，详见日志") "warn" }
+        if ($fail -gt 0) { Set-Toast ((Get-ModeLabel "game") + "切换失败：" + $fail + " 项未生效，详见日志") "warn" }
         else { Set-Toast ("已切换到" + (Get-ModeLabel "game") + " · " + (Get-Date -Format "HH:mm:ss")) "ok" }
     }
     $y += 72 + 6
@@ -205,7 +205,7 @@
         -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 72) -Accent $T.AI -ModeKey "ai" -OnClick {
         $fail = Apply-Mode "ai"
         Refresh-Status
-        if ($fail -gt 0) { Set-Toast ((Get-ModeLabel "ai") + "已应用，但有 " + $fail + " 项未生效，详见日志") "warn" }
+        if ($fail -gt 0) { Set-Toast ((Get-ModeLabel "ai") + "切换失败：" + $fail + " 项未生效，详见日志") "warn" }
         else { Set-Toast ("已切换到" + (Get-ModeLabel "ai") + " · " + (Get-Date -Format "HH:mm:ss")) "ok" }
     }
     $y += 72 + 6
@@ -222,9 +222,13 @@
         $n = 0
         if ($r -eq [System.Windows.Forms.DialogResult]::Yes) { $n = Set-AllRunningGpuPreference -Preference 1 }
         Refresh-Status
-        $msg = "已切换到" + (Get-ModeLabel "saver") + " · " + (Get-Date -Format "HH:mm:ss")
+        $msg = if ($fail -gt 0) {
+            (Get-ModeLabel "saver") + "切换失败：" + $fail + " 项未生效，详见日志"
+        } else {
+            "已切换到" + (Get-ModeLabel "saver") + " · " + (Get-Date -Format "HH:mm:ss")
+        }
         if ($n -gt 0) { $msg += " · " + $n + " 个程序已设集显" }
-        if ($fail -gt 0) { $msg += " · " + $fail + " 项未生效"; Set-Toast $msg "warn" }
+        if ($fail -gt 0) { Set-Toast $msg "warn" }
         else { Set-Toast $msg "ok" }
     }
     $y += 72 + 6
@@ -233,7 +237,7 @@
         -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 42) -Accent $T.Neutral -OnClick {
         $fail = Apply-Mode "balanced"
         Refresh-Status
-        if ($fail -gt 0) { Set-Toast ("已恢复平衡模式，但有 " + $fail + " 项未生效") "warn" }
+        if ($fail -gt 0) { Set-Toast ("恢复平衡模式失败：" + $fail + " 项未生效，详见日志") "warn" }
         else { Set-Toast ("已恢复平衡模式 · " + (Get-Date -Format "HH:mm:ss")) "ok" }
     } | Out-Null
     $y += 42 + 14
@@ -476,9 +480,14 @@
         $form.Location = New-Object System.Drawing.Point($sx, $sy)
         $posNote = if ($posNote) { "记忆位置+" + $posNote } else { "记忆位置" }
     } else {
-        $form.Location = New-Object System.Drawing.Point(
-            [int]($wa.X + ($wa.Width - $form.Width) / 2),
-            [int]($wa.Y + ($wa.Height - $form.Height) / 2))
+        # 用窗口外框（含标题栏）尺寸居中，再夹到工作区内：
+        # 窗口比工作区还高时（高 DPI 缩放 / 小屏）直接居中会算出负的 Y，标题栏跑到屏幕外
+        # （日志里出现过 Y=-8 / Y=-20）。
+        $cx = [int]($wa.X + ($wa.Width - $form.Width) / 2)
+        $cy = [int]($wa.Y + ($wa.Height - $form.Height) / 2)
+        $cx = [Math]::Max($wa.X, [Math]::Min($cx, $wa.X + $wa.Width - $form.Width))
+        $cy = [Math]::Max($wa.Y, [Math]::Min($cy, $wa.Y + $wa.Height - $form.Height))
+        $form.Location = New-Object System.Drawing.Point($cx, $cy)
         $posNote = if ($posNote) { "居中+" + $posNote } else { "居中" }
     }
     Write-Log ("控制台已启动（" + $Global:ThemeName + " 主题） 位置=" + $form.Location.ToString() + "(" + $posNote + ") 尺寸=" + $form.Width + "x" + $form.Height + " 缩放=" + $Global:S)

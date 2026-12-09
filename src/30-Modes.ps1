@@ -10,18 +10,22 @@
 # 于是 合盖/电源键/关键电量 这些键在副本里往往根本不存在，缺键时就由 Windows 默认值兜底，
 # 行为不可预期。所以每次切换都显式写一遍，让行为确定可查。
 # ---------------------------------------------------------------
+# 安全基线的数值表：应用与 -Verify 共用一份，避免"写的是一套、查的是另一套"
+function Get-ModeSafetyPairs {
+    return @(
+        @{ Sub = $GUID_SUB_BUTTONS; Set = $GUID_SET_LIDACTION;    Ac = "0"; Dc = "1"; Label = "合盖(插电不动作/电池睡眠)" }
+        @{ Sub = $GUID_SUB_BUTTONS; Set = $GUID_SET_PBUTTON;      Ac = "1"; Dc = "1"; Label = "电源键-睡眠" }
+        @{ Sub = $GUID_SUB_BUTTONS; Set = $GUID_SET_SBUTTON;      Ac = "1"; Dc = "1"; Label = "睡眠键-睡眠" }
+        @{ Sub = $GUID_SUB_BATTERY; Set = $GUID_SET_BATCRITLEVEL; Ac = "2"; Dc = "2"; Label = "关键电量 2%" }
+        @{ Sub = $GUID_SUB_BATTERY; Set = $GUID_SET_BATCRITACTION; Ac = "2"; Dc = "2"; Label = "关键电量-休眠" }
+    )
+}
+
 function Set-ModeSafety {
     param([string]$gd)
-    $pairs = @(
-        @($GUID_SUB_BUTTONS, $GUID_SET_LIDACTION,     "0", "1", "合盖(插电不动作/电池睡眠)"),
-        @($GUID_SUB_BUTTONS, $GUID_SET_PBUTTON,       "1", "1", "电源键-睡眠"),
-        @($GUID_SUB_BUTTONS, $GUID_SET_SBUTTON,       "1", "1", "睡眠键-睡眠"),
-        @($GUID_SUB_BATTERY, $GUID_SET_BATCRITLEVEL,  "2", "2", "关键电量 2%"),
-        @($GUID_SUB_BATTERY, $GUID_SET_BATCRITACTION, "2", "2", "关键电量-休眠")
-    )
-    foreach ($it in $pairs) {
-        Invoke-PowerCfg @("/setacvalueindex", $gd, $it[0], $it[1], $it[2]) ("AC " + $it[4]) | Out-Null
-        Invoke-PowerCfg @("/setdcvalueindex", $gd, $it[0], $it[1], $it[3]) ("DC " + $it[4]) | Out-Null
+    foreach ($it in (Get-ModeSafetyPairs)) {
+        Invoke-PowerCfg @("/setacvalueindex", $gd, $it.Sub, $it.Set, $it.Ac) ("AC " + $it.Label) | Out-Null
+        Invoke-PowerCfg @("/setdcvalueindex", $gd, $it.Sub, $it.Set, $it.Dc) ("DC " + $it.Label) | Out-Null
     }
 }
 
@@ -29,9 +33,11 @@ function Set-ModeSafety {
 function Apply-ModeFromConfig {
     param([string]$Id)
     $m = $Global:ModeCfg[$Id]
-    if (-not $m) { Write-Log ("未找到模式配置: " + $Id); return 1 }
+    # 早退也必须记账：旧版直接 return 1 而 Apply-Mode 又丢弃返回值，
+    # 结果是"方案没建出来"照样报成功并写 LastMode。
+    if (-not $m) { $script:FailCount++; Write-Log ("未找到模式配置: " + $Id); return 1 }
     $gd = Get-WorkScheme $Id
-    if (-not $gd) { return 1 }
+    if (-not $gd) { $script:FailCount++; return 1 }
     Set-ModeSafety -gd $gd
 
     foreach ($side in @("ac", "dc")) {
@@ -80,10 +86,19 @@ function Apply-Mode {
     param([string]$Mode)
     $script:FailCount = 0
     if ($Mode -eq "balanced") { Apply-BalancedMode }
-    else { [void](Apply-ModeFromConfig $Mode) }
-    $Global:Config.LastMode = $Mode
-    $Global:Config.ModeTime = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-    Save-Config $Global:Config
+    else {
+        $rc = Apply-ModeFromConfig $Mode
+        # 早退返回非 0 而 FailCount 没涨时补记一次，保证"失败条数"与"是否成功"一致
+        if ($rc -ne 0 -and $script:FailCount -eq 0) { $script:FailCount = 1 }
+    }
+    if ($script:FailCount -gt 0) {
+        # 失败不写 LastMode/ModeTime：否则重启后界面会把没生效的模式显示成当前模式
+        Write-Log ("切换到[" + (Get-ModeLabel $Mode) + "]失败，" + $script:FailCount + " 项未生效（未记录为当前模式）")
+    } else {
+        $Global:Config.LastMode = $Mode
+        $Global:Config.ModeTime = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+        Save-Config $Global:Config
+    }
     return $script:FailCount
 }
 
@@ -97,10 +112,6 @@ function Get-ModeFromGuid {
     }
     if ($Guid -eq $GUID_BALANCED) { return "balanced" }
     return "other"
-}
-
-function Detect-ModeFromSystem {
-    return Get-ModeFromGuid (Get-ActiveSchemeGuid)
 }
 
 # 模式的中文标签来自 modes.json，改配置即可换名字

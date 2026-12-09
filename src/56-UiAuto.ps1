@@ -262,7 +262,14 @@ function Show-AutoSwitcher {
         if ($exe -notmatch '\.exe$') { $exe += ".exe" }
         $mode = $cbProcMode.SelectedItem.Key
         $exists = $false
-        foreach ($it in $lv.Items) { if ($it.Text -ieq $exe) { $it.SubItems[1].Text = (Get-ModeLabel $mode); $exists = $true } }
+        foreach ($it in $lv.Items) {
+            if ($it.Text -ieq $exe) {
+                $it.SubItems[1].Text = (Get-ModeLabel $mode)
+                # 只改显示文字不够：保存时读的是 Tag，不更新就会把旧模式写回去
+                $it.Tag = $mode
+                $exists = $true
+            }
+        }
         if (-not $exists) {
             $item = New-Object System.Windows.Forms.ListViewItem($exe)
             [void]$item.SubItems.Add((Get-ModeLabel $mode))
@@ -310,7 +317,6 @@ function Show-AutoSwitcher {
             powerLine     = [PSCustomObject]@{ ac = $cbAc.SelectedItem.Key; dc = $cbDc.SelectedItem.Key }
             processes     = @()
             idle          = [PSCustomObject]@{ minutes = [int]$num.Value; mode = $cbIdle.SelectedItem.Key }
-            restoreOnStop = $false
         }
         $arr = @()
         foreach ($it in $lv.Items) {

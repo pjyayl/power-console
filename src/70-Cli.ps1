@@ -14,7 +14,9 @@ function Get-SettingValue {
     param([string]$SchemeGuid, [string]$SubGuid, [string]$SetGuid)
     $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$SchemeGuid\$SubGuid\$SetGuid"
     if (-not (Test-Path -LiteralPath $path)) { return $null }
-    return (Get-ItemProperty -LiteralPath $path).ACSettingIndex, (Get-ItemProperty -LiteralPath $path).DCSettingIndex
+    # 一次 Get-ItemProperty 取两列：旧版连调两次，77 项校验的注册表读取直接翻倍
+    $props = Get-ItemProperty -LiteralPath $path
+    return $props.ACSettingIndex, $props.DCSettingIndex
 }
 
 function Invoke-Cli {
@@ -89,17 +91,33 @@ function Invoke-Cli {
     }
 
     if ($Verify) {
-        $pass = 0; $fail = 0; $skip = 0
+        $pass = 0; $fail = 0
         Write-Cli ""
         Write-Cli ("自检：按 config/modes.json 逐项核对注册表实际值") "Cyan"
+        $schemes = @(Get-SchemeGuids)
         foreach ($id in $Global:ModeCfg.Keys) {
             $m = $Global:ModeCfg[$id]
             $g = $Global:Config.($m.configKey)
-            if (-not $g -or -not ((Get-SchemeGuids) -contains $g)) {
+            if (-not $g -or -not ($schemes -contains $g)) {
                 Write-Cli ("[" + $m.label + "] 方案尚未创建，跳过") "DarkYellow"
                 continue
             }
             Write-Cli ("== " + $m.label + " ==") "Cyan"
+
+            # 1) 安全基线：每次切换都会写，必须一起核对（旧版漏查，改了也发现不了）
+            foreach ($it in (Get-ModeSafetyPairs)) {
+                $pair = Get-SettingValue -SchemeGuid $g -SubGuid $it.Sub -SetGuid $it.Set
+                if ("$($pair[0])" -eq $it.Ac) { $pass++ } else {
+                    $fail++
+                    Write-Cli ("  FAIL " + $it.Label.PadRight(20) + "AC 实际=" + $pair[0] + " 期望=" + $it.Ac) "Red"
+                }
+                if ("$($pair[1])" -eq $it.Dc) { $pass++ } else {
+                    $fail++
+                    Write-Cli ("  FAIL " + $it.Label.PadRight(20) + "DC 实际=" + $pair[1] + " 期望=" + $it.Dc) "Red"
+                }
+            }
+
+            # 2) modes.json 的 ac / dc 项
             foreach ($side in @("ac", "dc")) {
                 $vals = $m.$side
                 if (-not $vals) { continue }
@@ -116,10 +134,38 @@ function Invoke-Cli {
                     }
                 }
             }
+
+            # 3) OEM 项：只在本机硬件满足 requires 时才写，故也只在满足时核对
+            if ($m.oem) {
+                $hw = $Global:HwProfile
+                foreach ($prop in $m.oem.PSObject.Properties) {
+                    $o = $prop.Value
+                    $need = [string]$o.requires
+                    if ($need -eq "lenovo" -and -not $hw.Lenovo) { continue }
+                    if ($need -eq "intel-gpu" -and -not $hw.IntelGpu) { continue }
+                    $map = $PWR_MAP[$prop.Name]
+                    if (-not $map) { continue }
+                    $pair = Get-SettingValue -SchemeGuid $g -SubGuid $map[0] -SetGuid $map[1]
+                    foreach ($side in @("ac", "dc")) {
+                        if ($null -eq $o.$side) { continue }
+                        $real = if ($side -eq "ac") { $pair[0] } else { $pair[1] }
+                        if ("$real" -eq [string]$o.$side) { $pass++ }
+                        else {
+                            $fail++
+                            Write-Cli ("  FAIL " + $prop.Name.PadRight(20) + $side.ToUpper() + " 实际=" + $real + " 期望=" + $o.$side) "Red"
+                        }
+                    }
+                }
+            }
         }
         $color = if ($fail -eq 0) { "Green" } else { "Red" }
         Write-Cli ("合计 通过=" + $pass + "  不符=" + $fail) $color
         if ($fail -gt 0) { exit 1 }
+        if ($pass -eq 0) {
+            # 旧版在这里 return，exit=0，CI 永远绿。零校验项必须明确失败。
+            Write-Cli "没有任何可校验的项：电源方案尚未创建。先运行 -Mode game 创建方案，再执行 -Verify。" "Red"
+            exit 2
+        }
         return
     }
 

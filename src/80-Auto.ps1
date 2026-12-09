@@ -48,7 +48,6 @@ function New-DefaultAutoRules {
         powerLine    = [PSCustomObject]@{ ac = "game"; dc = "saver" }
         processes    = @()
         idle         = [PSCustomObject]@{ minutes = 0; mode = "saver" }
-        restoreOnStop = $false
     }
 }
 
@@ -59,7 +58,7 @@ function Load-AutoRules {
         if (-not $txt) { return (New-DefaultAutoRules) }
         $o = $txt | ConvertFrom-Json
         $d = New-DefaultAutoRules
-        foreach ($p in @("enabled", "powerLine", "processes", "idle", "restoreOnStop", "version")) {
+        foreach ($p in @("enabled", "powerLine", "processes", "idle", "version")) {
             if (-not $o.PSObject.Properties[$p]) { $o | Add-Member -NotePropertyName $p -NotePropertyValue $d.$p }
         }
         if (-not $o.powerLine) { $o.powerLine = $d.powerLine }
@@ -153,10 +152,15 @@ function Start-AutoDaemon {
         Write-Log ("启动自动切换守护失败: " + $_.Exception.Message)
         return $false
     }
-    for ($i = 0; $i -lt 20; $i++) {
+    # 冷启动要拉起一个完整的 PowerShell 会话并 dot-source 12 个模块，5 秒不够：
+    # 旧版 20×250ms 就宣判"启动失败"，实际守护再过几秒才就绪。给到 20 秒。
+    $waited = 0
+    for ($i = 0; $i -lt 80; $i++) {
         Start-Sleep -Milliseconds 250
+        $waited += 250
         if (Test-AutoDaemonRunning) { return $true }
     }
+    Write-Log ("启动自动切换守护超时（已等待 " + [int]($waited / 1000) + " 秒）")
     return $false
 }
 
@@ -252,11 +256,19 @@ function Invoke-AutoDaemon {
 
     $mutex = New-Object System.Threading.Mutex($false, $AUTO_MUTEX_NAME)
     $got = $false
-    try { $got = $mutex.WaitOne(0) } catch { $got = $false }
+    try { $got = $mutex.WaitOne(0) }
+    catch [System.Threading.AbandonedMutexException] {
+        # 上次守护是被强杀/断电结束的：互斥体已被我们接管，应当继续启动而不是判失败
+        $got = $true
+    } catch { $got = $false }
     if (-not $got) {
         Write-Host "自动切换守护已在运行。"
         return
     }
+
+    # 上一次 Stop-AutoDaemon 超时留下的停止标志会让本次启动几秒后就自己退出（PC-10）。
+    # 拿到互斥体说明当前没有别的守护在跑，此时清掉是安全的。
+    Remove-Item -LiteralPath $AUTO_STOP_FLAG -Force -ErrorAction SilentlyContinue
 
     $script:AutoPaused = $false
     $script:AutoLastText = "启动中"
