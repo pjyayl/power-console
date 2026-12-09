@@ -91,4 +91,7 @@ Check "显卡列表返回名称字符串" (($gpuList.Count -eq 0) -or ($gpuList[
 Check "规则键归一化（game.exe = game）" ((Get-ProcessRuleKey "game.exe") -eq (Get-ProcessRuleKey "game"))
 
 Write-Host ""
-if ($fail -eq 0) { Write-Host "全部通过" -ForegroundColor Green } else { Write-Host ("失败 " + $fail + " 项") -ForegroundColor Red; exit 1 }
+# 必须显式 exit：脚本里调用过 powershell.exe -Verify，$LASTEXITCODE 会留下 2（无可校验项）。
+# GitHub Actions 的 powershell 包装器在结尾执行 exit $LASTEXITCODE，会把"全部通过"变成失败。
+# 本地 powershell -File 直跑不会复现，只有 CI 会红 —— 所以这里写死成功码。
+if ($fail -eq 0) { Write-Host "全部通过" -ForegroundColor Green; exit 0 } else { Write-Host ("失败 " + $fail + " 项") -ForegroundColor Red; exit 1 }
