@@ -39,9 +39,18 @@ $ErrorActionPreference = "Continue"
 $Global:APP_ROOT = $PSScriptRoot
 if (-not $Global:APP_ROOT) { $Global:APP_ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path }
 
-$Global:APP_VERSION = "8.1.1"
+$Global:APP_VERSION = "8.1.2"
 
-foreach ($f in @("00-Bootstrap", "10-Storage", "20-Power", "30-Modes", "40-Gpu", "45-Process", "50-Ui", "55-UiProcess", "56-UiAuto", "60-Main", "70-Cli", "80-Auto")) {
+# 按运行方式决定加载集：无界面命令不加载 WinForms 界面模块（50/55/56/60），
+# 纯查询（-Status/-AutoStatus）也不必编译进程/自动切换的原生代码（45/80）。GUI 与守护按需加载。
+$isGuiRun = -not ($Status -or $Verify -or $Mode -or $NoGui -or $ProcList -or $ProcApply -or $AutoStatus -or $AutoDaemon)
+$load = [System.Collections.Generic.List[string]]@("00-Bootstrap", "10-Storage", "20-Power", "30-Modes", "70-Cli")
+if ($ProcList -or $ProcApply -or $isGuiRun) { $load.Add("45-Process") }
+if ($AutoDaemon -or $AutoStatus -or $isGuiRun) { $load.Add("80-Auto") }
+if ($isGuiRun) {
+    $load.Add("40-Gpu"); $load.Add("50-Ui"); $load.Add("55-UiProcess"); $load.Add("56-UiAuto"); $load.Add("60-Main")
+}
+foreach ($f in $load) {
     $p = Join-Path $Global:APP_ROOT ("src\" + $f + ".ps1")
     if (-not (Test-Path -LiteralPath $p)) {
         Write-Host ("缺少模块: " + $p) -ForegroundColor Red
@@ -50,15 +59,18 @@ foreach ($f in @("00-Bootstrap", "10-Storage", "20-Power", "30-Modes", "40-Gpu",
     . $p
 }
 
-$Global:HasBattery = Test-HasBattery
+# 硬件探测全部懒加载+缓存（见 20-Power 的 Test-HwLenovo/Test-HwIntelGpu/Test-HasBattery）：
+# 入口不再无条件探测，-Status 这类纯查询能省掉数秒的 WMI/注册表枚举开销；HasBattery 只在真用到时经 Test-HasBattery 取
 $Global:IsAdmin = Test-IsAdmin
 $Global:ModeCfg = Load-ModeConfig
-$Global:HwProfile = Get-HardwareProfile
 
 if (-not (Test-Path -LiteralPath $CFG_PATH)) { Save-Config $Global:Config }
 
 # ---------- 自动切换守护（无界面常驻，带托盘图标） ----------
 if ($AutoDaemon) {
+    Init-GuiAssemblies
+    Init-DpiScale
+    Init-GuiTheme
     Invoke-AutoDaemon
     return
 }
@@ -71,10 +83,14 @@ if ($Status -or $Verify -or $Mode -or $NoGui -or $ProcList -or $ProcApply -or $A
 
 # ---------- 图形界面 ----------
 try {
+    Init-GuiAssemblies
+    Init-DpiScale
+    Init-GuiTheme
     Init-Fonts
     $Global:ThemeName = $Global:Config.Theme
-    if (-not $THEMES.ContainsKey($Global:ThemeName)) { $Global:ThemeName = "light" }
-    $Global:T = $THEMES[$Global:ThemeName]
+    $themes = Get-ThemeTable
+    if (-not $themes.ContainsKey($Global:ThemeName)) { $Global:ThemeName = "light" }
+    $Global:T = $themes[$Global:ThemeName]
     Show-Main
 } catch {
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue

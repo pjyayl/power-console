@@ -194,42 +194,47 @@
 
     $Global:UI.modeRows += New-ModeRow -Parent $content -Icon "gamepad" -Title (Get-ModeLabel "game") -Sub ([string]$Global:ModeCfg["game"].desc) `
         -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 72) -Accent $T.Game -ModeKey "game" -OnClick {
-        $fail = Apply-Mode "game"
-        Refresh-Status
-        if ($fail -gt 0) { Set-Toast ((Get-ModeLabel "game") + "切换失败：" + $fail + " 项未生效，详见日志") "warn" }
-        else { Set-Toast ("已切换到" + (Get-ModeLabel "game") + " · " + (Get-Date -Format "HH:mm:ss")) "ok" }
+        $row = $this
+        Invoke-ModeSwitch $row "game" {
+            $fail = Apply-Mode "game"
+            Refresh-Status
+            if ($fail -gt 0) { Set-Toast ((Get-ModeLabel "game") + "切换失败：" + $fail + " 项未生效，详见日志") "warn" }
+            else { Set-Toast ("已切换到" + (Get-ModeLabel "game") + " · " + (Get-Date -Format "HH:mm:ss")) "ok" }
+        }
     }
     $y += 72 + 6
 
     $Global:UI.modeRows += New-ModeRow -Parent $content -Icon "bolt" -Title (Get-ModeLabel "ai") -Sub ([string]$Global:ModeCfg["ai"].desc) `
         -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 72) -Accent $T.AI -ModeKey "ai" -OnClick {
-        $fail = Apply-Mode "ai"
-        Refresh-Status
-        if ($fail -gt 0) { Set-Toast ((Get-ModeLabel "ai") + "切换失败：" + $fail + " 项未生效，详见日志") "warn" }
-        else { Set-Toast ("已切换到" + (Get-ModeLabel "ai") + " · " + (Get-Date -Format "HH:mm:ss")) "ok" }
+        $row = $this
+        Invoke-ModeSwitch $row "ai" {
+            $fail = Apply-Mode "ai"
+            Refresh-Status
+            if ($fail -gt 0) { Set-Toast ((Get-ModeLabel "ai") + "切换失败：" + $fail + " 项未生效，详见日志") "warn" }
+            else { Set-Toast ("已切换到" + (Get-ModeLabel "ai") + " · " + (Get-Date -Format "HH:mm:ss")) "ok" }
+        }
     }
     $y += 72 + 6
 
     $Global:UI.modeRows += New-ModeRow -Parent $content -Icon "battery" -Title (Get-ModeLabel "saver") -Sub ([string]$Global:ModeCfg["saver"].desc) `
         -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 72) -Accent $T.Saver -ModeKey "saver" -OnClick {
-        $r = [System.Windows.Forms.MessageBox]::Show(
-            "省电模式包含两件事：`r`n`r`n1）切换到省电电源方案（插电与电池均生效：限制 CPU 上限、快速息屏、网卡省电）`r`n2）把当前运行的程序全部设为优先使用集成显卡（会覆盖已单独设过的偏好，之后可一键还原）`r`n`r`n【是】两件都做　　【否】只切电源方案　　【取消】什么都不做",
-            "切换到省电模式",
-            [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
-            [System.Windows.Forms.MessageBoxIcon]::Question)
-        if ($r -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
-        $fail = Apply-Mode "saver"
-        $n = 0
-        if ($r -eq [System.Windows.Forms.DialogResult]::Yes) { $n = Set-AllRunningGpuPreference -Preference 1 }
-        Refresh-Status
-        $msg = if ($fail -gt 0) {
-            (Get-ModeLabel "saver") + "切换失败：" + $fail + " 项未生效，详见日志"
-        } else {
-            "已切换到" + (Get-ModeLabel "saver") + " · " + (Get-Date -Format "HH:mm:ss")
+        $r = Show-Confirm -Title "切换到省电模式" -Message "省电模式包含两件事：`r`n`r`n1）切换到省电电源方案（插电与电池均生效：限制 CPU 上限、快速息屏、网卡省电）`r`n2）把当前运行的程序全部设为优先使用集成显卡（会覆盖已单独设过的偏好，之后可一键还原）" -Buttons @("两件都做","只切电源方案","取消") -Accent $Global:T.Saver -Icon "battery"
+        if ($r -eq $null -or $r -eq "取消") { return }
+        $row = $this
+        Invoke-ModeSwitch $row "saver" {
+            $fail = Apply-Mode "saver"
+            $n = 0
+            if ($r -eq "两件都做") { $n = Set-AllRunningGpuPreference -Preference 1 }
+            Refresh-Status
+            $msg = if ($fail -gt 0) {
+                (Get-ModeLabel "saver") + "切换失败：" + $fail + " 项未生效，详见日志"
+            } else {
+                "已切换到" + (Get-ModeLabel "saver") + " · " + (Get-Date -Format "HH:mm:ss")
+            }
+            if ($n -gt 0) { $msg += " · " + $n + " 个程序已设集显" }
+            if ($fail -gt 0) { Set-Toast $msg "warn" }
+            else { Set-Toast $msg "ok" }
         }
-        if ($n -gt 0) { $msg += " · " + $n + " 个程序已设集显" }
-        if ($fail -gt 0) { Set-Toast $msg "warn" }
-        else { Set-Toast $msg "ok" }
     }
     $y += 72 + 6
 
@@ -287,13 +292,11 @@
         -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 42) -Accent $T.Gold -IsEnabled $hasBackup -OnClick {
         $obj = Get-GpuBackupInfo
         if (-not $obj) {
-            [void][System.Windows.Forms.MessageBox]::Show("还没有可还原的备份。`r`n只有执行过「省电模式 + 切集显」或批量设置后才会生成备份。", "提示")
+            Set-Toast "还没有可还原的备份（执行过「省电模式 + 切集显」或批量设置后才会生成）" "info"
             return
         }
-        $r = [System.Windows.Forms.MessageBox]::Show(
-            "将按 " + $obj.SavedAt + " 的备份还原 " + @($obj.Items).Count + " 个程序的显卡偏好。`r`n`r`n还原后备份文件会被清除，下次批量设置时会重新记录原始值。`r`n`r`n确定继续吗？",
-            "还原显卡设置", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-        if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $r = Show-Confirm -Title "还原显卡设置" -Message ("将按 " + $obj.SavedAt + " 的备份还原 " + @($obj.Items).Count + " 个程序的显卡偏好。`r`n`r`n还原后备份文件会被清除，下次批量设置时会重新记录原始值。") -Buttons @("确定还原","取消") -Accent $Global:T.Gold -Icon "history"
+        if ($r -ne "确定还原") { return }
         $n = Restore-GpuBackup
         Clear-GpuBackup | Out-Null
         $Global:UI.btnRestoreGpu.Tag.On = $false
@@ -315,10 +318,8 @@
         -X (P $PAD) -Y (P $y) -W (P $CW) -H (P 42) -Accent $T.Purple -OnClick {
         $nowOn = Get-StorageSenseState
         if ($nowOn) {
-            $r = [System.Windows.Forms.MessageBox]::Show(
-                "存储感知当前已开启。`r`n`r`n关闭后系统将不再自动清理临时文件与回收站。`r`n`r`n确定关闭吗？",
-                "关闭自动清理", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            $r = Show-Confirm -Title "关闭自动清理" -Message "存储感知当前已开启。`r`n`r`n关闭后系统将不再自动清理临时文件与回收站。确定关闭吗？" -Buttons @("确定关闭","取消") -Accent $Global:T.WarnC -Icon "broom"
+            if ($r -ne "确定关闭") { return }
             if (Disable-StorageSense) {
                 $Global:UI.btnStorage.Tag.Right = "未开启"
                 $Global:UI.btnStorage.Invalidate()
@@ -326,10 +327,8 @@
             } else { Set-Toast "关闭存储感知失败，详见日志" "warn" }
             return
         }
-        $r = [System.Windows.Forms.MessageBox]::Show(
-            "开启后系统会自动执行以下清理：`r`n`r`n· 临时文件`r`n· 回收站中超过 30 天的文件（删除后无法恢复）`r`n`r`n下载文件夹不会被清理。`r`n`r`n确定开启吗？",
-            "开启自动清理", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
-        if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $r = Show-Confirm -Title "开启自动清理" -Message "开启后系统会自动执行以下清理：`r`n`r`n· 临时文件`r`n· 回收站中超过 30 天的文件（删除后无法恢复）`r`n`r`n下载文件夹不会被清理。确定开启吗？" -Buttons @("确定开启","取消") -Accent $Global:T.WarnC -Icon "broom"
+        if ($r -ne "确定开启") { return }
         if (Enable-StorageSense) {
             $Global:UI.btnStorage.Tag.Right = "已开启"
             $Global:UI.btnStorage.Invalidate()
@@ -369,9 +368,9 @@
         $pen.Dispose()
         # 状态圆点：ok=绿 / warn=橙 / info=灰
         $dotColor = switch ($Global:UI.toastKind) {
-            "ok"   { $T2.Saver }
-            "warn" { $T2.Warn }
-            default { $T2.Faint }
+            "ok"   { $T2.Ok }
+            "warn" { $T2.WarnC }
+            default { $T2.Info }
         }
         $r = P 4
         $cy = [int]($s.Height / 2)

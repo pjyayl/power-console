@@ -96,6 +96,7 @@ function Show-AutoSwitcher {
     $card1.Location = New-Object System.Drawing.Point((P 24), (P 70))
     $card1.Size = New-Object System.Drawing.Size((P 832), (P 128))
     $card1.BackColor = $T.Card
+    $card1.Anchor = "Top,Left,Right"
     $form.Controls.Add($card1)
 
     $chk = New-Object System.Windows.Forms.CheckBox
@@ -175,7 +176,8 @@ function Show-AutoSwitcher {
     $cbIdle = New-Object System.Windows.Forms.ComboBox
     $cbIdle.DropDownStyle = "DropDownList"
     $cbIdle.Location = New-Object System.Drawing.Point((P 748), (P 46))
-    $cbIdle.Size = New-Object System.Drawing.Size((P 68), (P 26))
+    $cbIdle.Size = New-Object System.Drawing.Size((P 72), (P 26))
+    $cbIdle.Anchor = "Top,Right"
     $cbIdle.FlatStyle = "Flat"
     $cbIdle.BackColor = $T.Bg
     $cbIdle.ForeColor = $T.Text
@@ -197,6 +199,7 @@ function Show-AutoSwitcher {
     $card2.Location = New-Object System.Drawing.Point((P 24), (P 206))
     $card2.Size = New-Object System.Drawing.Size((P 832), (P 300))
     $card2.BackColor = $T.Card
+    $card2.Anchor = "Top,Bottom,Left,Right"
     $form.Controls.Add($card2)
 
     $lblP = New-Object System.Windows.Forms.Label
@@ -220,6 +223,7 @@ function Show-AutoSwitcher {
     $lv.Font = $Global:F.Sub
     $lv.Location = New-Object System.Drawing.Point((P 16), (P 36))
     $lv.Size = New-Object System.Drawing.Size((P 800), (P 186))
+    $lv.Anchor = "Top,Bottom,Left,Right"
     $card2.Controls.Add($lv)
     [void]$lv.Columns.Add("程序（进程名）", (P 480))
     [void]$lv.Columns.Add("切到模式", (P 300))
@@ -227,6 +231,7 @@ function Show-AutoSwitcher {
     $cbProc = New-Object System.Windows.Forms.ComboBox
     $cbProc.Location = New-Object System.Drawing.Point((P 16), (P 234))
     $cbProc.Size = New-Object System.Drawing.Size((P 300), (P 24))
+    $cbProc.Anchor = "Bottom,Left"
     $cbProc.FlatStyle = "Flat"
     $cbProc.BackColor = $T.Bg
     $cbProc.ForeColor = $T.Text
@@ -236,6 +241,7 @@ function Show-AutoSwitcher {
     $cbProcMode.DropDownStyle = "DropDownList"
     $cbProcMode.Location = New-Object System.Drawing.Point((P 326), (P 234))
     $cbProcMode.Size = New-Object System.Drawing.Size((P 130), (P 24))
+    $cbProcMode.Anchor = "Bottom,Left"
     $cbProcMode.FlatStyle = "Flat"
     $cbProcMode.BackColor = $T.Bg
     $cbProcMode.ForeColor = $T.Text
@@ -256,31 +262,53 @@ function Show-AutoSwitcher {
     } catch { }
     if ($cbProc.Items.Count -gt 0) { $cbProc.SelectedIndex = 0 }
 
+    $updCount = { $script:AutoProcCountLabel.Text = "共 " + $lv.Items.Count + " 条进程规则" }
     $btnAdd = New-GhostButton -Parent $card2 -Text "添加" -X (P 466) -Y (P 230) -W (P 80) -H (P 32) -OnClick {
-        $exe = [string]$cbProc.Text
-        if (-not $exe) { return }
+        $exe = ([string]$cbProc.Text).Trim()
+        if (-not $exe) {
+            Set-Toast "先选或输入一个程序名再添加" "warn"
+            return
+        }
+        $exe = [System.IO.Path]::GetFileName($exe)
         if ($exe -notmatch '\.exe$') { $exe += ".exe" }
         $mode = $cbProcMode.SelectedItem.Key
-        $exists = $false
+        $target = $null
         foreach ($it in $lv.Items) {
-            if ($it.Text -ieq $exe) {
-                $it.SubItems[1].Text = (Get-ModeLabel $mode)
-                # 只改显示文字不够：保存时读的是 Tag，不更新就会把旧模式写回去
-                $it.Tag = $mode
-                $exists = $true
-            }
+            if ($it.Text -ieq $exe) { $target = $it; break }
         }
-        if (-not $exists) {
+        if ($target) {
+            # 只改显示文字不够：保存时读的是 Tag，不更新就会把旧模式写回去
+            $target.SubItems[1].Text = (Get-ModeLabel $mode)
+            $target.Tag = $mode
+            $target.Selected = $true
+            $lv.EnsureVisible($target.Index)
+            Set-Toast ("已更新 " + $exe + " → " + (Get-ModeLabel $mode)) "info"
+        } else {
             $item = New-Object System.Windows.Forms.ListViewItem($exe)
             [void]$item.SubItems.Add((Get-ModeLabel $mode))
             $item.Tag = $mode
             $lv.Items.Add($item) | Out-Null
+            $item.Selected = $true
+            $lv.EnsureVisible($item.Index)
+            Set-Toast ("已添加 " + $exe + " → " + (Get-ModeLabel $mode)) "info"
         }
+        & $updCount
+        $Global:AutoFormDirty = $true
     }
+    $btnAdd.Anchor = "Bottom,Left"
 
     $btnDel = New-GhostButton -Parent $card2 -Text "删除选中" -X (P 554) -Y (P 230) -W (P 96) -H (P 32) -OnClick {
-        if ($lv.SelectedItems.Count -gt 0) { $lv.Items.Remove($lv.SelectedItems[0]) }
+        if ($lv.SelectedItems.Count -gt 0) {
+            $name = [string]$lv.SelectedItems[0].Text
+            $lv.Items.Remove($lv.SelectedItems[0])
+            & $updCount
+            $Global:AutoFormDirty = $true
+            Set-Toast ("已删除 " + $name + "（点「保存规则」后生效）") "info"
+        } else {
+            Set-Toast "先选中一行再删除" "warn"
+        }
     }
+    $btnDel.Anchor = "Bottom,Left"
 
     $lblCount = New-Object System.Windows.Forms.Label
     $lblCount.Location = New-Object System.Drawing.Point((P 660), (P 236))
@@ -288,7 +316,10 @@ function Show-AutoSwitcher {
     $lblCount.ForeColor = $T.Faint
     $lblCount.Font = $Global:F.Tiny
     $lblCount.BackColor = $T.Card
+    $lblCount.Anchor = "Bottom,Left"
     $card2.Controls.Add($lblCount)
+    $script:AutoProcCountLabel = $lblCount
+    $Global:AutoFormDirty = $false
 
     # ---- 初始化下拉选中 ----
     $pick = { param($cb, $key) for ($i = 0; $i -lt $cb.Items.Count; $i++) { if ($cb.Items[$i].Key -eq $key) { $cb.SelectedIndex = $i; return } } $cb.SelectedIndex = 0 }
@@ -303,10 +334,30 @@ function Show-AutoSwitcher {
         $item.Tag = [string]$p.mode
         $lv.Items.Add($item) | Out-Null
     }
-    $updCount = { $lblCount.Text = "共 " + $lv.Items.Count + " 条进程规则" }
     & $updCount
-    $lv.Add_ItemSelectionChanged({ })
-    $lv.Add_SelectedIndexChanged({ })
+    # 双击行 = 把该行填回上方编辑框改模式；Del 删选中、Enter 在程序框里直接添加
+    $lv.Add_DoubleClick({
+        if ($lv.SelectedItems.Count -gt 0) {
+            $it = $lv.SelectedItems[0]
+            $cbProc.Text = [string]$it.Text
+            for ($i = 0; $i -lt $cbProcMode.Items.Count; $i++) {
+                if ($cbProcMode.Items[$i].Key -eq [string]$it.Tag) { $cbProcMode.SelectedIndex = $i; break }
+            }
+            $cbProc.Focus()
+        }
+    })
+    $lv.Add_KeyDown({
+        param($s, $e)
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Delete -and $s.SelectedItems.Count -gt 0) {
+            $s.Items.Remove($s.SelectedItems[0])
+            & $updCount
+            $Global:AutoFormDirty = $true
+        }
+    })
+    $cbProc.Add_KeyDown({
+        param($s, $e)
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) { $btnAdd.PerformClick() }
+    })
 
     # ---- 底栏 ----
     $barY = 528
@@ -323,7 +374,7 @@ function Show-AutoSwitcher {
             $arr += [PSCustomObject]@{ exe = $it.Text; mode = [string]$it.Tag }
         }
         $obj.processes = $arr
-        if (Save-AutoRules -Rules $obj) { Set-Toast "自动切换规则已保存（后台守护会在 3 秒内读到）" "ok" }
+        if (Save-AutoRules -Rules $obj) { Set-Toast "自动切换规则已保存（后台守护会在 3 秒内读到）" "ok"; $Global:AutoFormDirty = $false }
         else { Set-Toast "保存失败，详见日志" "warn" }
     }
 
@@ -374,5 +425,27 @@ function Show-AutoSwitcher {
         $form.Close()
     } | Out-Null
 
+    # 守护状态 2 秒轮询（窗口开着时状态不僵）；关窗未保存先确认
+    $daemonTimer = New-Object System.Windows.Forms.Timer
+    $daemonTimer.Interval = 2000
+    $daemonTimer.Add_Tick({ & $refreshDaemon })
+    $daemonTimer.Start()
+    $form.Add_FormClosing({
+        param($s, $e)
+        $daemonTimer.Stop()
+        $daemonTimer.Dispose()
+        if ($Global:AutoFormDirty) {
+            $r = Show-Confirm -Title "未保存的修改" -Message "自动切换规则还有未保存的修改（关掉窗口就丢了；注意「启动守护/开机自启」是立即生效的）。`r`n`r`n确定不保存直接关窗吗？" -Buttons @("不保存，关窗","先不关")
+            if ($r -ne "不保存，关窗") { $e.Cancel = $true; return }
+        }
+    })
+    $form.Add_Shown({
+        try {
+            Set-TitleBarTheme -Form $this -Dark $Global:T.DarkTitle
+            Set-WindowRounded -Form $this
+        } catch { }
+    })
     [void]$form.ShowDialog()
+    $script:AutoProcCountLabel = $null
+    $Global:AutoFormDirty = $false
 }

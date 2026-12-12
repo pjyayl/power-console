@@ -24,8 +24,7 @@ function Get-ModeSafetyPairs {
 function Set-ModeSafety {
     param([string]$gd)
     foreach ($it in (Get-ModeSafetyPairs)) {
-        Invoke-PowerCfg @("/setacvalueindex", $gd, $it.Sub, $it.Set, $it.Ac) ("AC " + $it.Label) | Out-Null
-        Invoke-PowerCfg @("/setdcvalueindex", $gd, $it.Sub, $it.Set, $it.Dc) ("DC " + $it.Label) | Out-Null
+        Invoke-PowerCfgSetting -SchemeGuid $gd -SubGuid $it.Sub -SetGuid $it.Set -AcValue $it.Ac -DcValue $it.Dc -Desc $it.Label | Out-Null
     }
 }
 
@@ -43,31 +42,32 @@ function Apply-ModeFromConfig {
     foreach ($side in @("ac", "dc")) {
         $vals = $m.$side
         if (-not $vals) { continue }
-        if ($side -eq "dc" -and $m.dcRequiresBattery -and -not $Global:HasBattery) {
+        if ($side -eq "dc" -and $m.dcRequiresBattery -and -not (Test-HasBattery)) {
             Write-Log "未检测到电池，跳过电池专属设置(DC)"
             continue
         }
-        $verb = if ($side -eq "ac") { "/setacvalueindex" } else { "/setdcvalueindex" }
         foreach ($prop in $vals.PSObject.Properties) {
             $key = $prop.Name
             $map = $PWR_MAP[$key]
             if (-not $map) { Write-Log ("modes.json 里有未知配置项: " + $key + "（已跳过）"); continue }
-            Invoke-PowerCfg @($verb, $gd, $map[0], $map[1], [string]$prop.Value) (($side.ToUpper()) + " " + $key) | Out-Null
+            $acV = if ($side -eq "ac") { [string]$prop.Value } else { $null }
+            $dcV = if ($side -eq "dc") { [string]$prop.Value } else { $null }
+            Invoke-PowerCfgSetting -SchemeGuid $gd -SubGuid $map[0] -SetGuid $map[1] -AcValue $acV -DcValue $dcV -Desc ($key) | Out-Null
         }
     }
 
-    # OEM 专属项：只在对应硬件的机器上写
+    # OEM 专属项：只在对应硬件的机器上写（按 requires 逐项探测，一项不满足只跳该项，不连带探另一项）
     if ($m.oem) {
-        $hw = $Global:HwProfile
         foreach ($prop in $m.oem.PSObject.Properties) {
             $o = $prop.Value
             $need = [string]$o.requires
-            if ($need -eq "lenovo" -and -not $hw.Lenovo) { Write-Log ("跳过 OEM 项 " + $prop.Name + "：本机不是联想设备"); continue }
-            if ($need -eq "intel-gpu" -and -not $hw.IntelGpu) { Write-Log ("跳过 OEM 项 " + $prop.Name + "：本机无 Intel 显卡"); continue }
+            if ($need -eq "lenovo" -and -not (Test-HwLenovo)) { Write-Log ("跳过 OEM 项 " + $prop.Name + "：本机不是联想设备"); continue }
+            if ($need -eq "intel-gpu" -and -not (Test-HwIntelGpu)) { Write-Log ("跳过 OEM 项 " + $prop.Name + "：本机无 Intel 显卡"); continue }
             $map = $PWR_MAP[$prop.Name]
             if (-not $map) { Write-Log ("modes.json 里有未知 OEM 项: " + $prop.Name); continue }
-            if ($null -ne $o.ac) { Invoke-PowerCfg @("/setacvalueindex", $gd, $map[0], $map[1], [string]$o.ac) ("AC " + $prop.Name) | Out-Null }
-            if ($null -ne $o.dc) { Invoke-PowerCfg @("/setdcvalueindex", $gd, $map[0], $map[1], [string]$o.dc) ("DC " + $prop.Name) | Out-Null }
+            $acV = if ($null -ne $o.ac) { [string]$o.ac } else { $null }
+            $dcV = if ($null -ne $o.dc) { [string]$o.dc } else { $null }
+            Invoke-PowerCfgSetting -SchemeGuid $gd -SubGuid $map[0] -SetGuid $map[1] -AcValue $acV -DcValue $dcV -Desc ($prop.Name) | Out-Null
         }
     }
 

@@ -53,6 +53,11 @@ function New-DefaultAutoRules {
 
 function Load-AutoRules {
     if (-not (Test-Path -LiteralPath $AUTO_RULES_PATH)) { return (New-DefaultAutoRules) }
+    # 守护进程每 3 秒评估一次：文件没变就复用上次的解析结果，不重复读盘+反序列化
+    try {
+        $mt = (Get-Item -LiteralPath $AUTO_RULES_PATH -ErrorAction Stop).LastWriteTimeUtc.Ticks
+        if ($Global:AutoRulesCache -and $Global:AutoRulesCacheTicks -eq $mt) { return $Global:AutoRulesCache }
+    } catch { $mt = 0 }
     try {
         $txt = Read-TextFileSafe -Path $AUTO_RULES_PATH
         if (-not $txt) { return (New-DefaultAutoRules) }
@@ -64,6 +69,8 @@ function Load-AutoRules {
         if (-not $o.powerLine) { $o.powerLine = $d.powerLine }
         if (-not $o.idle) { $o.idle = $d.idle }
         if (-not $o.processes) { $o.processes = @() }
+        $Global:AutoRulesCache = $o
+        $Global:AutoRulesCacheTicks = $mt
         return $o
     } catch {
         Write-Log ("读取自动规则失败: " + $_.Exception.Message)
@@ -75,6 +82,8 @@ function Save-AutoRules {
     param($Rules)
     try {
         Write-TextFileSafe -Path $AUTO_RULES_PATH -Text (($Rules | ConvertTo-Json -Depth 6) + "`r`n") | Out-Null
+        $Global:AutoRulesCache = $null
+        $Global:AutoRulesCacheTicks = 0
         return $true
     } catch {
         Write-Log ("保存自动规则失败: " + $_.Exception.Message)
@@ -84,13 +93,25 @@ function Save-AutoRules {
 
 function Get-AutoState {
     if (-not (Test-Path -LiteralPath $AUTO_STATE_PATH)) { return $null }
-    try { return ((Read-TextFileSafe -Path $AUTO_STATE_PATH) | ConvertFrom-Json) } catch { return $null }
+    # 与 Load-AutoRules 同理：守护每 3 秒读一次状态比对触发键，文件没变直接复用
+    try {
+        $mt = (Get-Item -LiteralPath $AUTO_STATE_PATH -ErrorAction Stop).LastWriteTimeUtc.Ticks
+        if ($null -ne $Global:AutoStateCache -and $Global:AutoStateCacheTicks -eq $mt) { return $Global:AutoStateCache }
+    } catch { $mt = 0 }
+    try {
+        $st = ((Read-TextFileSafe -Path $AUTO_STATE_PATH) | ConvertFrom-Json)
+        $Global:AutoStateCache = $st
+        $Global:AutoStateCacheTicks = $mt
+        return $st
+    } catch { return $null }
 }
 
 function Save-AutoState {
     param($Obj)
     try {
         Write-TextFileSafe -Path $AUTO_STATE_PATH -Text (($Obj | ConvertTo-Json -Depth 4) + "`r`n") | Out-Null
+        $Global:AutoStateCache = $Obj
+        try { $Global:AutoStateCacheTicks = (Get-Item -LiteralPath $AUTO_STATE_PATH -ErrorAction Stop).LastWriteTimeUtc.Ticks } catch { $Global:AutoStateCacheTicks = 0 }
     } catch { }
 }
 

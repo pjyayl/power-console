@@ -14,7 +14,8 @@
         $b = New-Object System.Drawing.SolidBrush($s.Tag.Accent)
         $g.FillPath($b, $dot); $b.Dispose(); $dot.Dispose()
         $tx = P 16
-        [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $Global:F.Tiny, (New-Object System.Drawing.Rectangle ($tx), (P 1), (P 200), (P 18)), $Global:T.Sub, $TF_LEFT)
+        # 文字宽按实测排版（旧版写死 200px，长标题会被规则线压住）
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $Global:F.Tiny, (New-Object System.Drawing.Rectangle ($tx), (P 1), ($s.Width - $tx - (P 2)), (P 18)), $Global:T.Sub, $TF_LEFT)
         $tw = [System.Windows.Forms.TextRenderer]::MeasureText($s.Tag.Text, $Global:F.Tiny).Width
         $lineX = $tx + $tw + (P 10)
         $pen = New-Object System.Drawing.Pen($Global:T.Border, [float](P 1))
@@ -28,7 +29,7 @@
 
 function New-ModeRow {
     param($Parent, [string]$Icon, [string]$Title, [string]$Sub, [int]$X, [int]$Y, [int]$W, [int]$H,
-          $Accent, [string]$ModeKey, [scriptblock]$OnClick)
+          $Accent, [string]$ModeKey, [scriptblock]$OnClick, [bool]$IsEnabled = $true)
     $btn = New-Object System.Windows.Forms.Button
     $btn.FlatStyle = "Flat"
     $btn.FlatAppearance.BorderSize = 0
@@ -38,10 +39,12 @@ function New-ModeRow {
     $btn.Size = New-Object System.Drawing.Size($W, $H)
     $btn.BackColor = $Global:T.Bg
     $btn.Text = ""
-    $btn.TabStop = $false
-    $btn.Cursor = "Hand"
+    $btn.TabStop = $true
+    $btn.AccessibleName = $Title
+    $btn.Enabled = $IsEnabled
+    $btn.Cursor = if ($IsEnabled) { "Hand" } else { "Default" }
     Enable-DoubleBuffer -Control $btn
-    $btn.Tag = [PSCustomObject]@{ State = "normal"; Icon = $Icon; Title = $Title; Sub = $Sub; Accent = $Accent; Mode = $ModeKey }
+    $btn.Tag = [PSCustomObject]@{ State = "normal"; Icon = $Icon; Title = $Title; Sub = $Sub; Accent = $Accent; Mode = $ModeKey; On = $IsEnabled; Focused = $false; Busy = $false }
 
     $btn.Add_Paint({
         param($s, $e)
@@ -53,20 +56,18 @@ function New-ModeRow {
         $cw = $s.Width - (P 4)
         $ch = $s.Height - (P 8)
         $cx = P 2; $cy = P 1
-        for ($i = 3; $i -ge 1; $i--) {
-            $sp = New-RoundPath $cx ($cy + ($i * $Global:S)) $cw $ch (P 14)
-            $sb = New-Object System.Drawing.SolidBrush (WithAlpha $T.Shadow 8)
-            $g.FillPath($sb, $sp); $sb.Dispose(); $sp.Dispose()
-        }
+        Draw-CardShadow $g $cx $cy $cw $ch (P 12) 3
         $active = ($Global:UI.currentMode -eq $s.Tag.Mode)
+        $on = [bool]$s.Tag.On
         $fill = $T.Card
-        if ($st -eq "hover") { $fill = MixColor $T.Card $s.Tag.Accent 0.06 }
-        if ($st -eq "pressed") { $fill = MixColor $T.Card $s.Tag.Accent 0.11 }
-        $path = New-RoundPath $cx $cy $cw $ch (P 14)
+        if ($st -eq "hover" -and $on) { $fill = MixColor $T.Card $s.Tag.Accent $T.HoverMix }
+        if ($st -eq "pressed" -and $on) { $fill = MixColor $T.Card $s.Tag.Accent $T.PressMix }
+        $path = New-RoundPath $cx $cy $cw $ch (P 12)
         $b = New-Object System.Drawing.SolidBrush($fill)
         $g.FillPath($b, $path); $b.Dispose()
-        if ($active) { $bc = WithAlpha $s.Tag.Accent 140 }
-        elseif ($st -ne "normal") { $bc = WithAlpha $s.Tag.Accent 95 }
+        if ($s.Tag.Focused) { $bc = $s.Tag.Accent }
+        elseif ($active) { $bc = WithAlpha $s.Tag.Accent 140 }
+        elseif ($st -ne "normal" -and $on) { $bc = WithAlpha $s.Tag.Accent 95 }
         else { $bc = $T.Border }
         $pw = [float](($(if ($active) { 1.8 } else { 1.0 })) * $Global:S)
         $pen = New-Object System.Drawing.Pen($bc, $pw)
@@ -75,13 +76,17 @@ function New-ModeRow {
         $tile = P 42
         $tx = $cx + (P 14)
         $ty = $cy + [int](($ch - $tile) / 2)
-        $tp = New-RoundPath $tx $ty $tile $tile (P 13)
-        $tb = New-Object System.Drawing.SolidBrush($s.Tag.Accent)
+        $tp = New-RoundPath $tx $ty $tile $tile (P 14)
+        $tileColor = if ($on) { $s.Tag.Accent } else { WithAlpha $T.Faint 70 }
+        $tb = New-Object System.Drawing.SolidBrush($tileColor)
         $g.FillPath($tb, $tp); $tb.Dispose(); $tp.Dispose()
-        Draw-IconByName $g $s.Tag.Icon ($tx + $tile / 2) ($ty + $tile / 2) (P 22) ([System.Drawing.Color]::White)
+        $iconColor = if ($on) { Get-OnAccentColor $s.Tag.Accent $T } else { $T.Card }
+        Draw-IconByName $g $s.Tag.Icon ($tx + $tile / 2) ($ty + $tile / 2) (P 22) $iconColor
 
         $textX = $tx + $tile + (P 13)
-        $textW = $cw - ($textX - $cx) - (P 68)
+        # 只有当前模式才需要给右侧药丸让位；非激活行预留 68px 只会让长标题白白被截断
+        $rightReserve = $(if ($active) { P 68 } else { P 14 })
+        $textW = $cw - ($textX - $cx) - $rightReserve
         [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Title, $Global:F.Card, (New-Object System.Drawing.Rectangle $textX, ($cy + (P 13)), $textW, (P 24)), $T.Text, $TF_ELLIP)
         [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Sub, $Global:F.Sub, (New-Object System.Drawing.Rectangle $textX, ($cy + (P 36)), $textW, (P 18)), $T.Sub, $TF_ELLIP)
 
@@ -94,16 +99,67 @@ function New-ModeRow {
             $g.FillPath($pb, $pp); $pb.Dispose(); $pp.Dispose()
             [System.Windows.Forms.TextRenderer]::DrawText($g, "当前", $Global:F.Pill, (New-Object System.Drawing.Rectangle $px, $py, $pw2, $ph), $s.Tag.Accent, $TF_CENTER)
         }
+        if ($s.Tag.Busy) {
+            # 执行中：整行盖一层半透明忙碌蒙版 + 居中提示，避免重复点击叠加执行
+            $bp = New-RoundPath $cx $cy $cw $ch (P 12)
+            $bb = New-Object System.Drawing.SolidBrush (WithAlpha $T.Card 150)
+            $g.FillPath($bb, $bp); $bp.Dispose(); $bb.Dispose()
+            [System.Windows.Forms.TextRenderer]::DrawText($g, "执行中…", $Global:F.Pill, (New-Object System.Drawing.Rectangle $cx, $cy, $cw, $ch), $s.Tag.Accent, $TF_CENTER)
+        }
     })
 
-    $btn.Add_MouseEnter({ $this.Tag.State = "hover"; $this.Invalidate() })
+    $btn.Add_MouseEnter({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
     $btn.Add_MouseLeave({ $this.Tag.State = "normal"; $this.Invalidate() })
-    $btn.Add_MouseDown({ $this.Tag.State = "pressed"; $this.Invalidate() })
-    $btn.Add_MouseUp({ $this.Tag.State = "hover"; $this.Invalidate() })
-    if ($OnClick) { $btn.Add_Click($OnClick) }
+    $btn.Add_MouseDown({ if ($this.Tag.On) { $this.Tag.State = "pressed"; $this.Invalidate() } })
+    $btn.Add_MouseUp({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
+    $btn.Add_GotFocus({ $this.Tag.Focused = $true; $this.Invalidate() })
+    $btn.Add_LostFocus({ $this.Tag.Focused = $false; $this.Invalidate() })
+    if ($OnClick) { $btn.Add_Click({ if ($this.Tag.On) { & $OnClick } }) }
     $Parent.Controls.Add($btn)
     Register-ThemeControl -Control $btn -Role "bg"
     return $btn
+}
+
+# 行级忙碌/启用切换：模式切换期间禁用其它模式行防重入，当前行显示忙碌蒙版
+function Set-RowBusy {
+    param($Btn, [bool]$Busy)
+    if (-not $Btn -or -not $Btn.Tag) { return }
+    $Btn.Tag.Busy = $Busy
+    $Btn.Enabled = (-not $Busy) -and [bool]$Btn.Tag.On
+    $Btn.Cursor = if ($Btn.Enabled) { "Hand" } else { "Default" }
+    $Btn.Invalidate()
+}
+
+function Set-RowEnabled {
+    param($Btn, [bool]$On)
+    if (-not $Btn -or -not $Btn.Tag) { return }
+    $Btn.Tag.On = $On
+    $Btn.Enabled = $On -and (-not [bool]$Btn.Tag.Busy)
+    $Btn.Cursor = if ($Btn.Enabled) { "Hand" } else { "Default" }
+    $Btn.Invalidate()
+}
+
+# 带忙碌防重入地执行一次模式切换：点中的模式行显示忙碌蒙版，其余模式行禁用，
+# 避免切换途中连点把 Apply-Mode 重入几遍（旧版同步执行期间双击会叠两轮写入）
+function Invoke-ModeSwitch {
+    param($Row, [string]$ModeKey, [scriptblock]$Body)
+    if ($Global:UI.modeSwitching) { return }
+    $Global:UI.modeSwitching = $true
+    try {
+        foreach ($r in @($Global:UI.modeRows)) {
+            if ($r -eq $Row) { Set-RowBusy $r $true } else { Set-RowEnabled $r $false }
+        }
+        # 先刷一帧让蒙版画出来再干活，否则同步执行时用户看不到忙碌态
+        if ($Row) { $Row.Update() }
+        & $Body
+    } finally {
+        foreach ($r in @($Global:UI.modeRows)) {
+            Set-RowEnabled $r $true
+            Set-RowBusy $r $false
+        }
+        if ($Row) { $Row.Update() }
+        $Global:UI.modeSwitching = $false
+    }
 }
 
 function New-ActionRow {
@@ -118,10 +174,12 @@ function New-ActionRow {
     $btn.Size = New-Object System.Drawing.Size($W, $H)
     $btn.BackColor = $Global:T.Bg
     $btn.Text = ""
-    $btn.TabStop = $false
+    $btn.TabStop = $true
+    $btn.AccessibleName = $Text
+    $btn.Enabled = $IsEnabled
     $btn.Cursor = if ($IsEnabled) { "Hand" } else { "Default" }
     Enable-DoubleBuffer -Control $btn
-    $btn.Tag = [PSCustomObject]@{ State = "normal"; Icon = $Icon; Text = $Text; Right = $Right; Accent = $Accent; On = $IsEnabled }
+    $btn.Tag = [PSCustomObject]@{ State = "normal"; Icon = $Icon; Text = $Text; Right = $Right; Accent = $Accent; On = $IsEnabled; Focused = $false }
 
     $btn.Add_Paint({
         param($s, $e)
@@ -134,18 +192,16 @@ function New-ActionRow {
         $on = [bool]$s.Tag.On
         $cw = $s.Width - (P 4); $ch = $s.Height - (P 7)
         $cx = P 2; $cy = P 1
-        for ($i = 2; $i -ge 1; $i--) {
-            $sp = New-RoundPath $cx ($cy + ($i * $Global:S)) $cw $ch (P 12)
-            $sb = New-Object System.Drawing.SolidBrush (WithAlpha $T.Shadow 6)
-            $g.FillPath($sb, $sp); $sb.Dispose(); $sp.Dispose()
-        }
+        Draw-CardShadow $g $cx $cy $cw $ch (P 12) 2
         $fill = $T.Card
-        if ($st -eq "hover" -and $on) { $fill = MixColor $T.Card $s.Tag.Accent 0.06 }
-        if ($st -eq "pressed" -and $on) { $fill = MixColor $T.Card $s.Tag.Accent 0.11 }
+        if ($st -eq "hover" -and $on) { $fill = MixColor $T.Card $s.Tag.Accent $T.HoverMix }
+        if ($st -eq "pressed" -and $on) { $fill = MixColor $T.Card $s.Tag.Accent $T.PressMix }
         $path = New-RoundPath $cx $cy $cw $ch (P 12)
         $b = New-Object System.Drawing.SolidBrush($fill)
         $g.FillPath($b, $path); $b.Dispose()
-        if ($st -ne "normal" -and $on) { $bc = WithAlpha $s.Tag.Accent 95 } else { $bc = $T.Border }
+        if ($s.Tag.Focused -and $on) { $bc = $s.Tag.Accent }
+        elseif ($st -ne "normal" -and $on) { $bc = WithAlpha $s.Tag.Accent 95 }
+        else { $bc = $T.Border }
         $pen = New-Object System.Drawing.Pen($bc, [float](P 1))
         $g.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
 
@@ -156,19 +212,20 @@ function New-ActionRow {
         $tileColor = if ($on) { $s.Tag.Accent } else { WithAlpha $T.Faint 70 }
         $tb = New-Object System.Drawing.SolidBrush($tileColor)
         $g.FillPath($tb, $tp); $tb.Dispose(); $tp.Dispose()
-        Draw-IconByName $g $s.Tag.Icon ($tx + $tile / 2) ($ty + $tile / 2) (P 17) ([System.Drawing.Color]::White)
+        $iconColor = if ($on) { Get-OnAccentColor $s.Tag.Accent $T } else { $T.Card }
+        Draw-IconByName $g $s.Tag.Icon ($tx + $tile / 2) ($ty + $tile / 2) (P 17) $iconColor
 
         $textX = $tx + $tile + (P 12)
         $textColor = if ($on) { $T.Text } else { $T.Faint }
         # 右侧药丸的宽度要按实际文字算 —— 固定留 96px 会让没有右侧文字的按钮被截断
         $rightW = 0
         if ($s.Tag.Right) {
-            $rightW = [System.Windows.Forms.TextRenderer]::MeasureText($s.Tag.Right, $Global:F.Pill).Width + (P 30)
+            $rightW = [System.Windows.Forms.TextRenderer]::MeasureText($s.Tag.Right, $Global:F.Pill).Width + (P 18)
         }
         $textAvail = $cw - ($textX - $cx) - $rightW - (P 12)
         [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $Global:F.Sub, (New-Object System.Drawing.Rectangle $textX, $cy, $textAvail, $ch), $textColor, $TF_VCENTER)
         if ($s.Tag.Right) {
-            $rw = [System.Windows.Forms.TextRenderer]::MeasureText($s.Tag.Right, $Global:F.Pill).Width + (P 18)
+            $rw = $rightW
             $rh = P 21
             $rx = $cx + $cw - $rw - (P 12)
             $ry = $cy + [int](($ch - $rh) / 2)
@@ -179,21 +236,26 @@ function New-ActionRow {
             $rtc = if ($on) { $s.Tag.Accent } else { $T.Faint }
             [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Right, $Global:F.Pill, (New-Object System.Drawing.Rectangle $rx, $ry, $rw, $rh), $rtc, $TF_CENTER)
         }
-      } catch { }
+      } catch {
+        # 绘制失败以前静默成白框，排查无门；记一次日志即可，不在每次重绘时刷屏
+        if (-not $s.Tag.PaintErrLogged) { $s.Tag.PaintErrLogged = $true; Write-Log ("ActionRow 绘制失败: " + $_.Exception.Message) }
+      }
     })
 
-    $btn.Add_MouseEnter({ $this.Tag.State = "hover"; $this.Invalidate() })
+    $btn.Add_MouseEnter({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
     $btn.Add_MouseLeave({ $this.Tag.State = "normal"; $this.Invalidate() })
-    $btn.Add_MouseDown({ $this.Tag.State = "pressed"; $this.Invalidate() })
-    $btn.Add_MouseUp({ $this.Tag.State = "hover"; $this.Invalidate() })
-    if ($OnClick) { $btn.Add_Click($OnClick) }
+    $btn.Add_MouseDown({ if ($this.Tag.On) { $this.Tag.State = "pressed"; $this.Invalidate() } })
+    $btn.Add_MouseUp({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
+    $btn.Add_GotFocus({ $this.Tag.Focused = $true; $this.Invalidate() })
+    $btn.Add_LostFocus({ $this.Tag.Focused = $false; $this.Invalidate() })
+    if ($OnClick) { $btn.Add_Click({ if ($this.Tag.On) { & $OnClick } }) }
     $Parent.Controls.Add($btn)
     Register-ThemeControl -Control $btn -Role "bg"
     return $btn
 }
 
 function New-GhostButton {
-    param($Parent, [string]$Text, [int]$X, [int]$Y, [int]$W, [int]$H, [scriptblock]$OnClick)
+    param($Parent, [string]$Text, [int]$X, [int]$Y, [int]$W, [int]$H, [scriptblock]$OnClick, [bool]$IsEnabled = $true)
     $btn = New-Object System.Windows.Forms.Button
     $btn.FlatStyle = "Flat"
     $btn.FlatAppearance.BorderSize = 0
@@ -203,10 +265,12 @@ function New-GhostButton {
     $btn.Size = New-Object System.Drawing.Size($W, $H)
     $btn.BackColor = $Global:T.Bg
     $btn.Text = ""
-    $btn.TabStop = $false
-    $btn.Cursor = "Hand"
+    $btn.TabStop = $true
+    $btn.AccessibleName = $Text
+    $btn.Enabled = $IsEnabled
+    $btn.Cursor = if ($IsEnabled) { "Hand" } else { "Default" }
     Enable-DoubleBuffer -Control $btn
-    $btn.Tag = [PSCustomObject]@{ State = "normal"; Text = $Text }
+    $btn.Tag = [PSCustomObject]@{ State = "normal"; Text = $Text; On = $IsEnabled; Focused = $false }
     $btn.Add_Paint({
         param($s, $e)
         $g = $e.Graphics
@@ -217,27 +281,31 @@ function New-GhostButton {
         $cw = $s.Width - (P 4); $ch = $s.Height - (P 6)
         $cx = P 2; $cy = P 1
         $fill = $T.Ghost
-        if ($st -eq "hover") { $fill = $T.GhostH }
-        if ($st -eq "pressed") { $fill = MixColor $T.GhostH $T.Text 0.07 }
+        if ($st -eq "hover" -and $s.Tag.On) { $fill = $T.GhostH }
+        if ($st -eq "pressed" -and $s.Tag.On) { $fill = MixColor $T.GhostH $T.Text $T.GhostPress }
         $path = New-RoundPath $cx $cy $cw $ch (P 10)
         $b = New-Object System.Drawing.SolidBrush($fill)
         $g.FillPath($b, $path); $b.Dispose()
-        $pen = New-Object System.Drawing.Pen($T.Border, [float](P 1))
+        $border = if ($s.Tag.Focused -and $s.Tag.On) { $T.AI } else { $T.Border }
+        $pen = New-Object System.Drawing.Pen($border, [float](P 1))
         $g.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
-        [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $Global:F.Sub, (New-Object System.Drawing.Rectangle $cx, $cy, $cw, $ch), $T.Sub, $TF_CENTER)
+        $txtColor = if ($s.Tag.On) { $T.Sub } else { $T.Faint }
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $Global:F.Sub, (New-Object System.Drawing.Rectangle $cx, $cy, $cw, $ch), $txtColor, $TF_CENTER)
     })
-    $btn.Add_MouseEnter({ $this.Tag.State = "hover"; $this.Invalidate() })
+    $btn.Add_MouseEnter({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
     $btn.Add_MouseLeave({ $this.Tag.State = "normal"; $this.Invalidate() })
-    $btn.Add_MouseDown({ $this.Tag.State = "pressed"; $this.Invalidate() })
-    $btn.Add_MouseUp({ $this.Tag.State = "hover"; $this.Invalidate() })
-    if ($OnClick) { $btn.Add_Click($OnClick) }
+    $btn.Add_MouseDown({ if ($this.Tag.On) { $this.Tag.State = "pressed"; $this.Invalidate() } })
+    $btn.Add_MouseUp({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
+    $btn.Add_GotFocus({ $this.Tag.Focused = $true; $this.Invalidate() })
+    $btn.Add_LostFocus({ $this.Tag.Focused = $false; $this.Invalidate() })
+    if ($OnClick) { $btn.Add_Click({ if ($this.Tag.On) { & $OnClick } }) }
     $Parent.Controls.Add($btn)
     Register-ThemeControl -Control $btn -Role "bg"
     return $btn
 }
 
 function New-ThemeSwitch {
-    param($Parent, [int]$X, [int]$Y, [int]$W, [int]$H, [scriptblock]$OnClick)
+    param($Parent, [int]$X, [int]$Y, [int]$W, [int]$H, [scriptblock]$OnClick, [bool]$IsEnabled = $true)
     $btn = New-Object System.Windows.Forms.Button
     $btn.FlatStyle = "Flat"
     $btn.FlatAppearance.BorderSize = 0
@@ -247,8 +315,11 @@ function New-ThemeSwitch {
     $btn.Size = New-Object System.Drawing.Size($W, $H)
     $btn.BackColor = $Global:T.Bg
     $btn.Text = ""
-    $btn.TabStop = $false
-    $btn.Cursor = "Hand"
+    $btn.TabStop = $true
+    $btn.AccessibleName = "切换浅色/深色主题"
+    $btn.Enabled = $IsEnabled
+    $btn.Cursor = if ($IsEnabled) { "Hand" } else { "Default" }
+    $btn.Tag = [PSCustomObject]@{ State = "normal"; On = $IsEnabled; Focused = $false }
     Enable-DoubleBuffer -Control $btn
     $btn.Add_Paint({
         param($s, $e)
@@ -259,9 +330,13 @@ function New-ThemeSwitch {
         $cw = $s.Width - (P 4); $ch = $s.Height - (P 6)
         $cx = P 2; $cy = P 1
         $path = New-RoundPath $cx $cy $cw $ch (P 9)
-        $b = New-Object System.Drawing.SolidBrush($T.Ghost)
+        $bgFill = $T.Ghost
+        if ($s.Tag.State -eq "hover" -and $s.Tag.On) { $bgFill = $T.GhostH }
+        if ($s.Tag.State -eq "pressed" -and $s.Tag.On) { $bgFill = MixColor $T.GhostH $T.Text $T.GhostPress }
+        $b = New-Object System.Drawing.SolidBrush($bgFill)
         $g.FillPath($b, $path); $b.Dispose()
-        $pen = New-Object System.Drawing.Pen($T.Border, [float](P 1))
+        $borderC = if ($s.Tag.Focused -and $s.Tag.On) { $T.AI } else { $T.Border }
+        $pen = New-Object System.Drawing.Pen($borderC, [float](P 1))
         $g.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
         $half = [int]($cw / 2)
         foreach ($pair in @(@("浅色", "light"), @("深色", "dark"))) {
@@ -272,14 +347,20 @@ function New-ThemeSwitch {
                 $sp = New-RoundPath ($sx + (P 2)) ($cy + (P 2)) ($sw - (P 4)) ($ch - (P 4)) (P 7)
                 $sb = New-Object System.Drawing.SolidBrush($T.AI)
                 $g.FillPath($sb, $sp); $sb.Dispose(); $sp.Dispose()
-                $tc = [System.Drawing.Color]::White
+                $tc = $T.OnAI
             } else {
                 $tc = $T.Sub
             }
             [System.Windows.Forms.TextRenderer]::DrawText($g, $label, $Global:F.Pill, (New-Object System.Drawing.Rectangle $sx, $cy, $sw, $ch), $tc, $TF_CENTER)
         }
     })
-    if ($OnClick) { $btn.Add_Click($OnClick) }
+    $btn.Add_MouseEnter({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
+    $btn.Add_MouseLeave({ $this.Tag.State = "normal"; $this.Invalidate() })
+    $btn.Add_MouseDown({ if ($this.Tag.On) { $this.Tag.State = "pressed"; $this.Invalidate() } })
+    $btn.Add_MouseUp({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
+    $btn.Add_GotFocus({ $this.Tag.Focused = $true; $this.Invalidate() })
+    $btn.Add_LostFocus({ $this.Tag.Focused = $false; $this.Invalidate() })
+    if ($OnClick) { $btn.Add_Click({ if ($this.Tag.On) { & $OnClick } }) }
     $Parent.Controls.Add($btn)
     Register-ThemeControl -Control $btn -Role "bg"
     return $btn
@@ -300,11 +381,7 @@ function New-StatusCard {
         $g.SmoothingMode = "AntiAlias"
         $cw = $s.Width - (P 4); $ch = $s.Height - (P 7)
         $cx = P 2; $cy = P 1
-        for ($i = 3; $i -ge 1; $i--) {
-            $sp = New-RoundPath $cx ($cy + ($i * $Global:S)) $cw $ch (P 16)
-            $sb = New-Object System.Drawing.SolidBrush (WithAlpha $T2.Shadow 8)
-            $g.FillPath($sb, $sp); $sb.Dispose(); $sp.Dispose()
-        }
+        Draw-CardShadow $g $cx $cy $cw $ch (P 16) 3
         $path = New-RoundPath $cx $cy $cw $ch (P 16)
         $b = New-Object System.Drawing.SolidBrush($T2.Card)
         $g.FillPath($b, $path); $b.Dispose()
@@ -349,7 +426,7 @@ function Refresh-Status {
     $Global:UI.currentMode = $mode
     $Global:UI.lblMode.Text = Get-ModeLabel $mode
     $planName = $info.Name
-    $devText = if ($Global:HasBattery) { "笔记本" } else { "台式机" }
+    $devText = if (Test-HasBattery) { "笔记本" } else { "台式机" }
     $roleText = if ($Global:IsAdmin) { "管理员" } else { "标准用户" }
     $Global:UI.lblMeta.Text = "电源计划：" + $planName + "    ·    " + $devText + "    ·    " + $roleText
     $names = Get-GpuList
@@ -381,9 +458,10 @@ function Set-Toast {
 # 原地换肤：替换全局主题后重设控件底色并强制重绘，无需销毁重建窗口
 function Apply-ThemeLive {
     param($Form, [string]$ThemeName)
-    if (-not $THEMES.ContainsKey($ThemeName)) { return }
+    $themes = Get-ThemeTable
+    if (-not $themes.ContainsKey($ThemeName)) { return }
     $Global:ThemeName = $ThemeName
-    $Global:T = $THEMES[$ThemeName]
+    $Global:T = $themes[$ThemeName]
     $Global:Config.Theme = $ThemeName
     Save-Config $Global:Config
     $T = $Global:T
@@ -692,7 +770,30 @@ function Get-ShortPath {
     return $head + '\…\' + $tail
 }
 
+# 显卡管理的数据组装：打开窗口、刷新、双击定位共用同一份
+# 列表 = 正在运行的程序 ∪ 注册表里已有显卡偏好的程序（只列运行中会让设过偏好但没启动的条目永远看不到、也就永远清不掉）
+function Get-GpuManagerData {
+    $exeMap = Get-RunningExeMap
+    $paths = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in @($exeMap.Keys)) { $paths.Add($k) }
+    $seen = @{}
+    foreach ($k in @($exeMap.Keys)) { $seen[$k.ToLowerInvariant()] = $true }
+    $extra = @()
+    foreach ($rp in @((Get-GpuPreferenceMap -Force).Keys)) {
+        if (-not $rp) { continue }
+        if ($rp -notmatch '\\' -or $rp -notmatch '\.exe$') { continue }
+        if ($seen.ContainsKey($rp.ToLowerInvariant())) { continue }
+        $extra += $rp
+    }
+    foreach ($rp in ($extra | Sort-Object)) {
+        $paths.Add($rp)
+        $exeMap[$rp] = [System.IO.Path]::GetFileNameWithoutExtension($rp)
+    }
+    return [PSCustomObject]@{ Paths = $paths.ToArray(); ExeMap = $exeMap }
+}
+
 function Show-GpuManager {
+    param([string]$FocusExe = "")
     $T = $Global:T
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "应用显卡分配"
@@ -769,83 +870,113 @@ function Show-GpuManager {
     [void]$lv.Columns.Add("当前偏好", (P 92))
     [void]$lv.Columns.Add("安装路径", (P 280))
 
-    # 列表 = 正在运行的程序 ∪ 注册表里已有显卡偏好的程序。
-    # 只列"运行中"会让设过偏好但当前没启动的条目在界面上永远看不到、也就永远清不掉，
-    # 而批量设置后残留的恰好是这批没在运行的程序。
-    $exeMap = Get-RunningExeMap
-    $paths = @($exeMap.Keys)
-    $Global:GpuMgrIdle = @{}
-    $seen = @{}
-    foreach ($k in @($exeMap.Keys)) { $seen[$k.ToLowerInvariant()] = $true }
-    $extra = @()
-    foreach ($rp in @((Get-GpuPreferenceMap -Force).Keys)) {
-        if (-not $rp) { continue }
-        # 跳过 DirectXUserGlobalSettings 这类非路径键和失效条目
-        if ($rp -notmatch '\\' -or $rp -notmatch '\.exe$') { continue }
-        if ($seen.ContainsKey($rp.ToLowerInvariant())) { continue }
-        $extra += $rp
-    }
-    foreach ($rp in ($extra | Sort-Object)) {
-        $paths += $rp
-        $exeMap[$rp] = [System.IO.Path]::GetFileNameWithoutExtension($rp)
-        $Global:GpuMgrIdle[$rp.ToLowerInvariant()] = $true
-    }
-    $Global:GpuMgrPaths = $paths
     $Global:GpuMgrList = $lv
+    $Global:GpuMgrPaths = @()
+    $Global:GpuMgrExeMap = @{}
+    $Global:GpuMgrIdle = @{}
+    $Global:GpuMgrImgList = $imgList
+    $Global:GpuMgrIconCache = @{}
     # 常见"该走集显"的轻量应用关键词（聊天/办公/浏览器/编辑器）
-    $likely = @("WeChat", "QQ", "DingTalk", "Lark", "Feishu", "chrome", "msedge", "Edge", "Explorer", "notepad",
+    $Global:GpuMgrLikely = @("WeChat", "QQ", "DingTalk", "Lark", "Feishu", "chrome", "msedge", "Edge", "Explorer", "notepad",
                 "Word", "EXCEL", "POWERPNT", "Outlook", "Teams", "Slack", "Everything", "7zFM", "WPS", "wps",
                 "Code", "cursor", "Obsidian", "Acrobat", "Notion", "Telegram", "Discord", "winword", "msedgewebview2",
                 "QQMusic", "CloudMusic", "potplayer", "vlc", "Snipaste", "Todo", "WorkBuddy", "hermes", "node")
-    if ($paths.Count -eq 0) {
-        [void]$lv.Items.Add((New-Object System.Windows.Forms.ListViewItem("（未检测到可管理的运行中程序）")))
-    } else {
-        for ($i = 0; $i -lt $paths.Count; $i++) {
-            $p0 = $paths[$i]
-            $pn = $exeMap[$p0]
-            $idle = $Global:GpuMgrIdle.ContainsKey(([string]$p0).ToLowerInvariant())
-            $pnDisp = if ($idle) { "未运行 · " + $pn } else { [string]$pn }
-            $pref = Get-GpuPreferenceLabel -ExePath $p0
-            # 中文可读名（人工映射 > 版本信息 > 进程名）
-            $dn = Get-AppDisplayName -ExePath $p0 -ProcName $pn
-            $item = New-Object System.Windows.Forms.ListViewItem([string]$dn.Name)
-            $tipLines = @("进程名：" + $pn)
-            if ($idle) { $tipLines += "状态：当前未运行（条目来自注册表里已有的显卡偏好，可直接恢复系统默认）" }
-            if ($dn.Detail) { $tipLines += "厂商：" + $dn.Detail }
-            $tipLines += "路径：" + $p0
-            $tipLines += "当前偏好：" + $pref
-            $item.ToolTipText = ($tipLines -join "`r`n")
-            $bmp = Get-ExeIcon -ExePath $p0
-            if ($bmp) {
-                # Images.Add() 无返回值：先 Add，再用 Count-1 作为该图标的索引
-                try {
-                    [void]$imgList.Images.Add($bmp)
-                    $item.ImageIndex = $imgList.Images.Count - 1
-                } catch { }
-                # 同上：Add 后保留 Bitmap，ImageList 句柄创建时还要读取它
+
+    # 填充/刷新共用：重查一次运行进程与注册表偏好，重建列表（图标走路径缓存，不重复提取）
+    $fillGpuMgr = {
+        param([string]$KeepFocusExe)
+        $data = Get-GpuManagerData
+        $paths = @($data.Paths)
+        $exeMap = $data.ExeMap
+        $Global:GpuMgrPaths = $paths
+        $Global:GpuMgrExeMap = $exeMap
+        $Global:GpuMgrIdle = @{}
+        foreach ($rp in $paths) {
+            # 不在运行映射里的是注册表残留条目（未运行）
+            $pn0 = [System.IO.Path]::GetFileNameWithoutExtension($rp)
+            $isRunning = $false
+            foreach ($rk in @($exeMap.Keys)) {
+                if ($rk -ieq $rp) { $isRunning = $true; break }
             }
-            $subProc = $item.SubItems.Add($pnDisp)
-            $sub1 = $item.SubItems.Add([string]$pref)
-            $sub2 = $item.SubItems.Add((Get-ShortPath -Path $p0 -MaxLen 44))
-            $item.UseItemStyleForSubItems = $false
-            try {
-                # 进程名用次要色，与中文名区分层次
-                $subProc.ForeColor = $T.Faint
-                $subProc.Font = $Global:F.Tiny
-                $sub1.ForeColor = switch ($pref) {
-                    "集显(省电)"   { $T.Saver }
-                    "独显(高性能)" { $T.Game }
-                    default        { $T.Faint }
-                }
-                $sub1.Font = $Global:F.Pill
-                $sub2.ForeColor = $T.Faint
-                $sub2.Font = $Global:F.Tiny
-            } catch { }
-            [void]$lv.Items.Add($item)
-            # 默认一律不勾选：按关键词预勾选会让一次点击改写几十个程序的显卡偏好，
-            # 误触代价太大。推荐项改为显式按钮（见下方「勾选推荐项」）。
+            if (-not $isRunning) { $Global:GpuMgrIdle[$rp.ToLowerInvariant()] = $true }
         }
+        $lv.BeginUpdate()
+        try {
+            $lv.Items.Clear()
+            $focusItem = $null
+            for ($i = 0; $i -lt $paths.Count; $i++) {
+                $p0 = $paths[$i]
+                $pn = $exeMap[$p0]
+                $idle = $Global:GpuMgrIdle.ContainsKey(([string]$p0).ToLowerInvariant())
+                $pnDisp = if ($idle) { "未运行 · " + $pn } else { [string]$pn }
+                $pref = Get-GpuPreferenceLabel -ExePath $p0
+                $dn = Get-AppDisplayName -ExePath $p0 -ProcName $pn
+                $item = New-Object System.Windows.Forms.ListViewItem([string]$dn.Name)
+                $item.Tag = $p0
+                $tipLines = @("进程名：" + $pn)
+                if ($idle) { $tipLines += "状态：当前未运行（条目来自注册表里已有的显卡偏好，可直接恢复系统默认）" }
+                if ($dn.Detail) { $tipLines += "厂商：" + $dn.Detail }
+                $tipLines += "路径：" + $p0
+                $tipLines += "当前偏好：" + $pref
+                $item.ToolTipText = ($tipLines -join "`r`n")
+                $pk = ([string]$p0).ToLowerInvariant()
+                if ($Global:GpuMgrIconCache.ContainsKey($pk)) {
+                    $item.ImageIndex = $Global:GpuMgrIconCache[$pk]
+                } else {
+                    $bmp = Get-ExeIcon -ExePath $p0
+                    if ($bmp) {
+                        try {
+                            [void]$imgList.Images.Add($bmp)
+                            $item.ImageIndex = $imgList.Images.Count - 1
+                            $Global:GpuMgrIconCache[$pk] = $item.ImageIndex
+                        } catch { }
+                    }
+                }
+                $subProc = $item.SubItems.Add($pnDisp)
+                $sub1 = $item.SubItems.Add([string]$pref)
+                $sub2 = $item.SubItems.Add((Get-ShortPath -Path $p0 -MaxLen 44))
+                # 记住列索引：批量操作后直接按 Tag 路径回写偏好列，不必再扫 Paths
+                $item.Tag = $p0
+                $item.UseItemStyleForSubItems = $false
+                try {
+                    $subProc.ForeColor = $T.Faint
+                    $subProc.Font = $Global:F.Tiny
+                    $sub1.ForeColor = switch ($pref) {
+                        "集显(省电)"   { $T.Saver }
+                        "独显(高性能)" { $T.Game }
+                        default        { $T.Faint }
+                    }
+                    $sub1.Font = $Global:F.Pill
+                    $sub2.ForeColor = $T.Faint
+                    $sub2.Font = $Global:F.Tiny
+                } catch { }
+                [void]$lv.Items.Add($item)
+                if ($KeepFocusExe -and ([string]$p0 -ieq $KeepFocusExe)) { $focusItem = $item }
+            }
+            if ($focusItem) { $focusItem.Selected = $true; $focusItem.Focused = $true; $lv.EnsureVisible($focusItem.Index) }
+        } finally { $lv.EndUpdate() }
+        # 空状态用 overlay Label（旧版塞一行可勾选的假条目，会污染统计和全选）
+        $Global:GpuMgrEmptyLabel.Visible = ($paths.Count -eq 0)
+        if ($Global:GpuMgrStat) {
+            $c = 0
+            foreach ($it in $lv.Items) { if ($it.Checked) { $c++ } }
+            $Global:GpuMgrStat.Text = "共 " + $lv.Items.Count + " 个程序，已勾选 " + $c + " 个"
+        }
+        if ($Global:GpuMgrBtnA) { Set-RowEnabled $Global:GpuMgrBtnA ($lv.CheckedItems.Count -gt 0) }
+        if ($Global:GpuMgrBtnB) { Set-RowEnabled $Global:GpuMgrBtnB ($lv.CheckedItems.Count -gt 0) }
     }
+
+    # 空状态提示（浮在列表上，非条目）
+    $emptyLbl = New-Object System.Windows.Forms.Label
+    $emptyLbl.Text = "（未检测到可管理的运行中程序）"
+    $emptyLbl.Location = New-Object System.Drawing.Point((P 34), (P 84))
+    $emptyLbl.Size = New-Object System.Drawing.Size((P 420), (P 24))
+    $emptyLbl.ForeColor = $T.Faint
+    $emptyLbl.BackColor = $T.Card
+    $emptyLbl.Font = $Global:F.Tiny
+    $emptyLbl.Visible = $false
+    $card.Controls.Add($emptyLbl)
+    $Global:GpuMgrEmptyLabel = $emptyLbl
 
     # ---- 底部：统计 + 按钮 ----
     $stat = New-Object System.Windows.Forms.Label
@@ -857,81 +988,115 @@ function Show-GpuManager {
     $stat.Anchor = "Bottom,Left"
     $form.Controls.Add($stat)
     $Global:GpuMgrStat = $stat
+    # 勾选变化同步刷新统计并联动两个批量按钮的启用态（0 项勾选时按钮灰显不可点）
     $lv.Add_ItemChecked({
         try {
             $c = 0
             foreach ($it in $Global:GpuMgrList.Items) { if ($it.Checked) { $c++ } }
             $Global:GpuMgrStat.Text = "共 " + $Global:GpuMgrList.Items.Count + " 个程序，已勾选 " + $c + " 个"
+            if ($Global:GpuMgrBtnA) { Set-RowEnabled $Global:GpuMgrBtnA ($c -gt 0) }
+            if ($Global:GpuMgrBtnB) { Set-RowEnabled $Global:GpuMgrBtnB ($c -gt 0) }
         } catch { }
     })
-    $c0 = 0
-    foreach ($it in $lv.Items) { if ($it.Checked) { $c0++ } }
-    $stat.Text = "共 " + $lv.Items.Count + " 个程序，已勾选 " + $c0 + " 个"
 
     # 推荐项 = 关键词命中的轻量应用（聊天/办公/浏览器/编辑器）。
     # 只负责"勾选"，真正生效仍要用户再点「所选切到集成显卡」，保留人工确认。
     $btnRec = New-GhostButton -Parent $form -Text "勾选推荐项（轻量应用）" -X (P 560) -Y (P 500) -W (P 236) -H (P 32) -OnClick {
         $n = 0
-        $cnt = [Math]::Min($Global:GpuMgrList.Items.Count, $Global:GpuMgrPaths.Count)
-        for ($i = 0; $i -lt $cnt; $i++) {
-            $it = $Global:GpuMgrList.Items[$i]
+        foreach ($it in $Global:GpuMgrList.Items) {
             if ($it.Checked) { continue }
-            $pn = $exeMap[$Global:GpuMgrPaths[$i]]
-            if (-not $pn) { continue }
+            $path = [string]$it.Tag
+            $pn = $Global:GpuMgrExeMap[$path]
+            if (-not $pn) { $pn = [System.IO.Path]::GetFileNameWithoutExtension($path) }
             $hit = $false
-            foreach ($kw in $likely) { if ($pn -like ("*" + $kw + "*")) { $hit = $true; break } }
+            foreach ($kw in $Global:GpuMgrLikely) { if ($pn -like ("*" + $kw + "*")) { $hit = $true; break } }
             if (-not $hit) { continue }
-            if ((Get-GpuPreferenceLabel -ExePath $Global:GpuMgrPaths[$i]) -eq "集显(省电)") { continue }
+            if ((Get-GpuPreferenceLabel -ExePath $path) -eq "集显(省电)") { continue }
             try { $it.Checked = $true; $n++ } catch { }
         }
         Set-Toast ("已勾选 " + $n + " 个推荐项，确认后再点「所选切到集成显卡」") "info"
     }
     $btnRec.Anchor = "Bottom,Right"
 
-    $btnA = New-ActionRow -Parent $form -Icon "chip" -Text "所选切到集成显卡" -Right "" -X (P 24) -Y (P 536) -W (P 246) -H (P 44) -Accent $T.Saver -OnClick {
+    $btnA = New-ActionRow -Parent $form -Icon "chip" -Text "所选切到集成显卡" -Right "" -X (P 24) -Y (P 536) -W (P 246) -H (P 44) -Accent $T.Saver -IsEnabled $false -OnClick {
+        $checked = @($Global:GpuMgrList.CheckedItems)
+        if ($checked.Count -eq 0) { return }
+        $r = Show-Confirm -Title "切到集成显卡" -Message ("将把已勾选的 " + $checked.Count + " 个程序设为优先使用集成显卡。`r`n`r`n正在运行的程序需要重启才会真正切换。继续吗？") -Buttons @("确定","取消") -Accent $Global:T.Saver -Icon "chip"
+        if ($r -ne "确定") { return }
         $n = 0
-        for ($i = 0; $i -lt $Global:GpuMgrPaths.Count; $i++) {
-            if ($Global:GpuMgrList.Items[$i].Checked) {
-                if (Set-GpuPreference -ExePath $Global:GpuMgrPaths[$i] -Preference 1) {
-                    $n++
-                    try {
-                        $Global:GpuMgrList.Items[$i].SubItems[2].Text = "集显(省电)"
-                        $Global:GpuMgrList.Items[$i].SubItems[2].ForeColor = $Global:T.Saver
-                    } catch { }
-                }
-            }
-        }
-        Write-Log ("手动把 " + $n + " 个程序设为优先集显")
-        [void][System.Windows.Forms.MessageBox]::Show("已把 $n 个程序设为优先使用集成显卡。`r`n正在运行的程序需要重启才会真正切换显卡。", "完成")
-    }
-    $btnA.Anchor = "Bottom,Left"
-
-    $btnB = New-ActionRow -Parent $form -Icon "refresh" -Text "所选恢复系统默认" -Right "" -X (P 287) -Y (P 536) -W (P 246) -H (P 44) -Accent $T.Neutral -OnClick {
-        $n = 0; $skip = 0
-        for ($i = 0; $i -lt $Global:GpuMgrPaths.Count; $i++) {
-            if ($Global:GpuMgrList.Items[$i].Checked) {
-                if (Clear-GpuPreference -ExePath $Global:GpuMgrPaths[$i]) { $n++ } else { $skip++ }
+        foreach ($it in $checked) {
+            $path = [string]$it.Tag
+            if (Set-GpuPreference -ExePath $path -Preference 1) {
+                $n++
                 try {
-                    $Global:GpuMgrList.Items[$i].SubItems[2].Text = "系统默认"
-                    $Global:GpuMgrList.Items[$i].SubItems[2].ForeColor = $Global:T.Faint
+                    $it.SubItems[2].Text = "集显(省电)"
+                    $it.SubItems[2].ForeColor = $Global:T.Saver
                 } catch { }
             }
         }
+        Write-Log ("手动把 " + $n + " 个程序设为优先集显")
+        Set-Toast ("已把 " + $n + " 个程序设为集显（重启程序生效）") "ok"
+    }
+    $btnA.Anchor = "Bottom,Left"
+    $Global:GpuMgrBtnA = $btnA
+
+    $btnB = New-ActionRow -Parent $form -Icon "refresh" -Text "所选恢复系统默认" -Right "" -X (P 287) -Y (P 536) -W (P 246) -H (P 44) -Accent $T.Neutral -IsEnabled $false -OnClick {
+        $checked = @($Global:GpuMgrList.CheckedItems)
+        if ($checked.Count -eq 0) { return }
+        $n = 0; $skip = 0
+        foreach ($it in $checked) {
+            $path = [string]$it.Tag
+            if (Clear-GpuPreference -ExePath $path) { $n++ } else { $skip++ }
+            try {
+                $it.SubItems[2].Text = "系统默认"
+                $it.SubItems[2].ForeColor = $Global:T.Faint
+            } catch { }
+        }
         Write-Log ("手动把 " + $n + " 个程序恢复系统默认显卡" + $(if ($skip -gt 0) { "，另有 " + $skip + " 个本来就没有偏好项" } else { "" }))
-        $tip = "已恢复 $n 个程序为系统默认显卡选择。"
-        if ($skip -gt 0) { $tip += "`r`n另有 $skip 个程序本来就没有单独设置过偏好，无需恢复。" }
-        [void][System.Windows.Forms.MessageBox]::Show($tip, "完成")
+        $tip = "已恢复 " + $n + " 个程序为系统默认显卡选择。"
+        if ($skip -gt 0) { $tip += "另有 " + $skip + " 个本来就没有单独设置过偏好。" }
+        Set-Toast $tip "ok"
     }
     $btnB.Anchor = "Bottom,Left"
+    $Global:GpuMgrBtnB = $btnB
 
-    $btnC = New-ActionRow -Parent $form -Icon "broom" -Text "全选 / 取消全选" -Right "" -X (P 550) -Y (P 536) -W (P 246) -H (P 44) -Accent $T.Teal -OnClick {
+    $btnC = New-ActionRow -Parent $form -Icon "broom" -Text "全选运行中 / 取消全选" -Right "" -X (P 550) -Y (P 536) -W (P 246) -H (P 44) -Accent $T.Teal -OnClick {
         try {
             $all = $true
             foreach ($it in $Global:GpuMgrList.Items) { if (-not $it.Checked) { $all = $false; break } }
-            foreach ($it in $Global:GpuMgrList.Items) { $it.Checked = (-not $all) }
+            if ($all -and $Global:GpuMgrList.Items.Count -gt 0) {
+                foreach ($it in $Global:GpuMgrList.Items) { $it.Checked = $false }
+            } else {
+                # 全选默认只选运行中的：注册表残留的未运行条目一起勾上容易误改一整批看不见的程序
+                foreach ($it in $Global:GpuMgrList.Items) {
+                    $path = [string]$it.Tag
+                    $it.Checked = -not $Global:GpuMgrIdle.ContainsKey($path.ToLowerInvariant())
+                }
+            }
         } catch { }
     }
     $btnC.Anchor = "Bottom,Right"
+
+    # 刷新列表：重查运行进程与注册表偏好（旧版窗口打开后新启动的程序永远看不到）
+    $btnRefresh = New-GhostButton -Parent $form -Text "刷新列表" -X (P 24) -Y (P 500) -W (P 120) -H (P 32) -OnClick {
+        $form.Cursor = "WaitCursor"
+        try { & $fillGpuMgr } finally { $form.Cursor = "Default" }
+        Set-Toast "显卡列表已刷新" "info"
+    }
+    $btnRefresh.Anchor = "Bottom,Left"
+
+    $btnClose = New-GhostButton -Parent $form -Text "关闭" -X (P 700) -Y (P 592) -W (P 96) -H (P 36) -OnClick { $form.Close() }
+    $btnClose.Anchor = "Bottom,Right"
+
+    # 双击行 = 切换勾选（与复选框等效，少一次对位点击）
+    $lv.Add_DoubleClick({
+        if ($lv.SelectedItems.Count -gt 0) {
+            $it = $lv.SelectedItems[0]
+            $it.Checked = -not $it.Checked
+        }
+    })
+    Add-ListViewSorting $lv
+    & $fillGpuMgr $FocusExe
 
     $form.Add_Shown({
         try {
@@ -943,6 +1108,12 @@ function Show-GpuManager {
     $Global:GpuMgrPaths = $null
     $Global:GpuMgrList = $null
     $Global:GpuMgrStat = $null
+    $Global:GpuMgrExeMap = $null
+    $Global:GpuMgrIdle = $null
+    $Global:GpuMgrBtnA = $null
+    $Global:GpuMgrBtnB = $null
+    $Global:GpuMgrEmptyLabel = $null
+    $Global:GpuMgrIconCache = $null
     $Global:GpuPrefCache = $null      # 窗口内可能改过偏好，离开时丢弃缓存
 }
 
@@ -1056,8 +1227,16 @@ function Show-GpuUsage {
         Fill-UsageListView -ListView $Global:UsageList -StatusLabel $Global:UsageStatus
     }
     $b1.Anchor = "Bottom,Left"
-    $b2 = New-GhostButton -Parent $form -Text "关闭" -X (P 636) -Y (P 496) -W (P 200) -H (P 34) -OnClick { $form.Close() }
+    $b2 = New-GhostButton -Parent $form -Text "关闭" -X (P 636) -Y (P 490) -W (P 200) -H (P 44) -OnClick { $form.Close() }
     $b2.Anchor = "Bottom,Right"
+    # 双击行 → 打开显卡管理器并定位到该程序（管理器是模态的，先登记焦点路径再开）
+    $lv.Add_DoubleClick({
+        if ($lv.SelectedItems.Count -gt 0) {
+            $p = [string]$lv.SelectedItems[0].Tag
+            if ($p) { Show-GpuManager -FocusExe $p }
+        }
+    })
+    Add-ListViewSorting $lv
     # 关闭前先收掉后台采集任务，否则回调会碰到已释放的控件
     $form.Add_FormClosing({ Stop-GpuUsageAsync })
     [void]$form.ShowDialog()
@@ -1082,30 +1261,104 @@ function Show-LogWindow {
     $form.AutoScaleMode = "None"
     $form.MinimumSize = New-Object System.Drawing.Size((P 520), (P 360))
 
+    # 过滤行：关键词（内存过滤最近 400 行）+ 跟随尾部 + 换行开关
+    $lblKw = New-Object System.Windows.Forms.Label
+    $lblKw.Text = "关键词"
+    $lblKw.Location = New-Object System.Drawing.Point((P 20), (P 20))
+    $lblKw.Size = New-Object System.Drawing.Size((P 52), (P 24))
+    $lblKw.ForeColor = $T.Sub
+    $lblKw.BackColor = $T.Bg
+    $lblKw.Font = $Global:F.Tiny
+    $form.Controls.Add($lblKw)
+    $tbKw = New-Object System.Windows.Forms.TextBox
+    $tbKw.Location = New-Object System.Drawing.Point((P 72), (P 18))
+    $tbKw.Size = New-Object System.Drawing.Size((P 200), (P 26))
+    $tbKw.BackColor = $T.Card
+    $tbKw.ForeColor = $T.Text
+    $tbKw.Font = $Global:F.Sub
+    $tbKw.BorderStyle = "FixedSingle"
+    $form.Controls.Add($tbKw)
+    $chkFollow = New-Object System.Windows.Forms.CheckBox
+    $chkFollow.Text = "跟随尾部"
+    $chkFollow.Location = New-Object System.Drawing.Point((P 284), (P 20))
+    $chkFollow.Size = New-Object System.Drawing.Size((P 96), (P 24))
+    $chkFollow.ForeColor = $T.Sub
+    $chkFollow.BackColor = $T.Bg
+    $chkFollow.Font = $Global:F.Tiny
+    $form.Controls.Add($chkFollow)
+    $chkWrap = New-Object System.Windows.Forms.CheckBox
+    $chkWrap.Text = "自动换行"
+    $chkWrap.Location = New-Object System.Drawing.Point((P 384), (P 20))
+    $chkWrap.Size = New-Object System.Drawing.Size((P 96), (P 24))
+    $chkWrap.ForeColor = $T.Sub
+    $chkWrap.BackColor = $T.Bg
+    $chkWrap.Font = $Global:F.Tiny
+    $form.Controls.Add($chkWrap)
+    $lblCnt = New-Object System.Windows.Forms.Label
+    $lblCnt.Location = New-Object System.Drawing.Point((P 490), (P 22))
+    $lblCnt.Size = New-Object System.Drawing.Size((P 190), (P 20))
+    $lblCnt.ForeColor = $T.Faint
+    $lblCnt.BackColor = $T.Bg
+    $lblCnt.Font = $Global:F.Tiny
+    $lblCnt.Anchor = "Top,Right"
+    $form.Controls.Add($lblCnt)
+
     $card = New-Object System.Windows.Forms.Panel
-    $card.Location = New-Object System.Drawing.Point((P 20), (P 20))
-    $card.Size = New-Object System.Drawing.Size((P 660), (P 420))
+    $card.Location = New-Object System.Drawing.Point((P 20), (P 52))
+    $card.Size = New-Object System.Drawing.Size((P 660), (P 388))
     $card.BackColor = $T.Card
     $card.Anchor = "Top,Bottom,Left,Right"
     $form.Controls.Add($card)
 
     $box = New-Object System.Windows.Forms.TextBox
     $box.Multiline = $true
-    $box.ScrollBars = "Vertical"
+    $box.ScrollBars = "Both"
+    $box.WordWrap = $false
     $box.ReadOnly = $true
     $box.BorderStyle = "None"
     $box.BackColor = $T.Card
     $box.ForeColor = $T.Text
     $box.Font = $Global:F.Mono
     $box.Location = New-Object System.Drawing.Point((P 10), (P 10))
-    $box.Size = New-Object System.Drawing.Size((P 640), (P 400))
+    $box.Size = New-Object System.Drawing.Size((P 640), (P 368))
     $box.Anchor = "Top,Bottom,Left,Right"
-    $lines = @(Read-LogTail -Count 400)
-    if ($lines.Count -eq 0) { $lines = @("（暂无日志）") }
-    $box.Text = ($lines -join "`r`n")
-    $box.SelectionStart = $box.Text.Length
-    $box.ScrollToCaret()
     $card.Controls.Add($box)
+
+    # 载入并按关键词过滤；计数标签注明"最近400行中的 N 行"，避免误以为全量
+    $reloadLog = {
+        $all = @(Read-LogTail -Count 400)
+        $kw = ([string]$tbKw.Text).Trim()
+        $shown = @()
+        foreach ($l in $all) {
+            if ($kw -and $l.IndexOf($kw, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+            $shown += $l
+        }
+        if ($shown.Count -eq 0) { $shown = @("（暂无日志）") }
+        $box.Text = ($shown -join "`r`n")
+        $lblCnt.Text = "最近 400 行中的 " + $shown.Count + " 行"
+        $box.SelectionStart = $box.Text.Length
+        $box.ScrollToCaret()
+    }
+    & $reloadLog
+    $tbKw.Add_TextChanged({ & $reloadLog })
+    $chkWrap.Add_CheckedChanged({ $box.WordWrap = [bool]$chkWrap.Checked })
+    # 跟随尾部：2 秒轮询文件长度，变长就重载并滚到底（仅在勾选时）
+    $followTimer = New-Object System.Windows.Forms.Timer
+    $followTimer.Interval = 2000
+    $lastLen = -1
+    try { $lastLen = (Get-Item -LiteralPath $LOG_PATH -ErrorAction Stop).Length } catch { }
+    $followTimer.Add_Tick({
+        if (-not $chkFollow.Checked) { return }
+        try {
+            $len = (Get-Item -LiteralPath $LOG_PATH -ErrorAction Stop).Length
+            if ($len -ne $lastLen) { $lastLen = $len; & $reloadLog }
+        } catch { }
+    })
+    $followTimer.Start()
+    $form.Add_FormClosing({
+        $followTimer.Stop()
+        $followTimer.Dispose()
+    })
 
     $p = New-Object System.Windows.Forms.Panel
     $p.Location = New-Object System.Drawing.Point((P 20), (P 452))
@@ -1116,12 +1369,25 @@ function Show-LogWindow {
     $hint = New-Object System.Windows.Forms.Label
     $hint.Text = "日志文件：" + $LOG_PATH
     $hint.Location = New-Object System.Drawing.Point(0, (P 9))
-    $hint.Size = New-Object System.Drawing.Size((P 480), (P 20))
+    $hint.Size = New-Object System.Drawing.Size((P 300), (P 20))
     $hint.ForeColor = $T.Faint
     $hint.BackColor = $T.Bg
     $hint.Font = $Global:F.Tiny
     $p.Controls.Add($hint)
-    New-GhostButton -Parent $p -Text "关闭" -X (P 486) -Y 0 -W (P 120) -H (P 34) -OnClick { $form.Close() } | Out-Null
+    $btnCopy = New-GhostButton -Parent $p -Text "复制" -X (P 306) -Y 0 -W (P 72) -H (P 34) -OnClick {
+        try { [System.Windows.Forms.Clipboard]::SetText($box.Text) } catch { }
+    }
+    $btnCopy.Anchor = "Top,Right"
+    $btnOpen = New-GhostButton -Parent $p -Text "打开文件" -X (P 386) -Y 0 -W (P 96) -H (P 34) -OnClick {
+        try { Start-Process -FilePath "notepad.exe" -ArgumentList ('"' + $LOG_PATH + '"') } catch { }
+    }
+    $btnOpen.Anchor = "Top,Right"
+    $btnFolder = New-GhostButton -Parent $p -Text "打开文件夹" -X (P 490) -Y 0 -W (P 110) -H (P 34) -OnClick {
+        try { Start-Process -FilePath "explorer.exe" -ArgumentList ('"' + $LOG_DIR + '"') } catch { }
+    }
+    $btnFolder.Anchor = "Top,Right"
+    $btnCloseLog = New-GhostButton -Parent $p -Text "关闭" -X (P 608) -Y 0 -W (P 88) -H (P 34) -OnClick { $form.Close() }
+    $btnCloseLog.Anchor = "Top,Right"
     $form.Add_Shown({
         try {
             Set-TitleBarTheme -Form $this -Dark $Global:T.DarkTitle

@@ -3,9 +3,13 @@
 #  PowerConsole.ps1  (entry)
 #  License: MIT
 # ============================================================
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-[System.Windows.Forms.Application]::EnableVisualStyles()
+# WinForms/Drawing 只在 GUI 路径与守护托盘需要，纯 CLI 命令（-Status/-Verify 等）不背这个加载成本；
+# 需要时调 Init-GuiAssemblies（入口的 GUI 分支与 -AutoDaemon 分支调用）
+function Init-GuiAssemblies {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch { }
+}
 
 # 幂等：同一 PowerShell 会话里重复加载本脚本时，NativeApi 已存在会抛错并中断后续全部函数定义
 if (-not ("NativeApi" -as [type])) {
@@ -19,15 +23,26 @@ public static class NativeApi {
     [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int val, int size);
+    [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out SPS s);
+    [StructLayout(LayoutKind.Sequential)] public struct SPS {
+        public byte ACLineStatus; public byte BatteryFlag; public byte BatteryLifePercent;
+        public byte Reserved1; public int BatteryLifeTime; public int BatteryFullLifeTime;
+    }
 }
 "@
 }
 [void][NativeApi]::SetProcessDPIAware()
-$hdc0 = [NativeApi]::GetDC([IntPtr]::Zero)
-$dpi0 = [NativeApi]::GetDeviceCaps($hdc0, 88)
-[void][NativeApi]::ReleaseDC([IntPtr]::Zero, $hdc0)
-if ($dpi0 -le 0) { $dpi0 = 96 }
-$Global:S = $dpi0 / 96.0
+# DPI 缩放只在 GUI 路径用（所有几何经 P() 换算）；纯 CLI 不探 DC，省一次 GDI 调用
+$Global:S = 1.0
+function Init-DpiScale {
+    if ($Global:DpiInited) { return }
+    $Global:DpiInited = $true
+    $hdc0 = [NativeApi]::GetDC([IntPtr]::Zero)
+    $dpi0 = [NativeApi]::GetDeviceCaps($hdc0, 88)
+    [void][NativeApi]::ReleaseDC([IntPtr]::Zero, $hdc0)
+    if ($dpi0 -le 0) { $dpi0 = 96 }
+    $Global:S = $dpi0 / 96.0
+}
 
 $ErrorActionPreference = "Continue"
 
@@ -64,7 +79,10 @@ function MixColor {
 # ============================================================
 #  主题
 # ============================================================
-$THEMES = @{
+# 主题表改为函数构造：旧版在 dot-source 时就执行约 40 次 RGB()/FromArgb，
+# 纯 CLI 路径根本不用画控件，白付这笔开销
+function New-ThemeTable {
+  return @{
     light = @{
         Bg        = (RGB 245 246 249)
         Header    = (RGB 255 255 255)
@@ -85,6 +103,23 @@ $THEMES = @{
         Teal      = (RGB 0 168 200)
         Purple    = (RGB 168 84 220)
         Warn      = (RGB 232 120 20)
+        # accent 块上的前景色：亮色块（金/绿/青）白字对比只有 2:1 左右，改深色字
+        OnGame    = (RGB 255 255 255)
+        OnAI      = (RGB 255 255 255)
+        OnSaver   = (RGB 255 255 255)
+        OnGold    = (RGB 92 52 0)
+        OnTeal    = (RGB 255 255 255)
+        OnPurple  = (RGB 255 255 255)
+        # 状态语义色（toast 圆点等不再借用业务 accent）
+        Ok        = (RGB 40 190 96)
+        WarnC     = (RGB 232 120 20)
+        Info      = (RGB 120 130 150)
+        # 交互状态混色比例与阴影透明度（原来散落在各 Paint 里的魔术数字，统一从这里取）
+        HoverMix   = 0.06
+        PressMix   = 0.11
+        GhostPress = 0.07
+        ShadowHi   = 26
+        ShadowLo   = 16
         DarkTitle = 0
     }
     dark = @{
@@ -107,8 +142,32 @@ $THEMES = @{
         Teal      = (RGB 0 200 214)
         Purple    = (RGB 176 92 255)
         Warn      = (RGB 255 160 60)
+        # accent 块上的前景色：亮色块（金/绿/青）白字对比只有 2:1 左右，改深色字
+        OnGame    = (RGB 255 255 255)
+        OnAI      = (RGB 255 255 255)
+        OnSaver   = (RGB 20 60 38)
+        OnGold    = (RGB 92 52 0)
+        OnTeal    = (RGB 16 48 54)
+        OnPurple  = (RGB 255 255 255)
+        # 状态语义色（toast 圆点等不再借用业务 accent）
+        Ok        = (RGB 36 214 138)
+        WarnC     = (RGB 255 160 60)
+        Info      = (RGB 132 142 168)
+        # 交互状态混色比例与阴影透明度（原来散落在各 Paint 里的魔术数字，统一从这里取）
+        HoverMix   = 0.06
+        PressMix   = 0.11
+        GhostPress = 0.07
+        ShadowHi   = 34
+        ShadowLo   = 22
         DarkTitle = 1
     }
+  }
+}
+
+# 主题表懒构造：第一次需要（GUI/守护）时才建，之后复用
+function Get-ThemeTable {
+    if (-not $Global:THEMES) { $Global:THEMES = New-ThemeTable }
+    return $Global:THEMES
 }
 
 # ============================================================

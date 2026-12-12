@@ -122,7 +122,7 @@ function Get-PriorityKeyFromValue {
 #  CPU 拓扑与核心预设
 # ============================================================
 function Get-CpuTopology {
-    if ($Global:TopoCache) { return $Global:TopoCache }
+    if ($Global:TopoCache) { return $Global:TopoCache }   # hashtable 恒为真值，$false 哨兵不适用，直接判存在即可
     $logical = [Environment]::ProcessorCount
     $eff = @()
     try { $eff = @([ProcNative]::GetCoreEfficiency()) } catch { $eff = @() }
@@ -462,8 +462,9 @@ function Restore-ProcessBackup {
     $bak = Get-ProcessBackupInfo
     if (-not $bak) { return 0 }
     $ok = 0
+    $table = New-ProcessTable   # 一次枚举全部进程，多个备份条目共用
     foreach ($it in @($bak.items)) {
-        foreach ($p in (Get-ProcessInstances -Exe $it.exe)) {
+        foreach ($p in (Get-ProcessInstances -Exe $it.exe -Table $table)) {
             if ($it.priority) {
                 $r1 = Set-ProcessPriorityNative -ProcessId $p.Id -PriorityKey $it.priority
                 if ($r1 -eq 0) { $ok++ } else { Write-Log ("还原优先级失败 " + $it.exe + " (pid " + $p.Id + ") err=" + $r1) }
@@ -481,6 +482,29 @@ function Restore-ProcessBackup {
 function Clear-ProcessBackup {
     if (Test-Path -LiteralPath $PROC_BACKUP_PATH) {
         Remove-Item -LiteralPath $PROC_BACKUP_PATH -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# 移除某条规则时同步删掉备份里的对应条目——否则日后点"还原上次设置"会把已删规则的程序原值误恢复回去
+function Remove-ProcessBackupEntry {
+    param([string]$Exe)
+    $bak = Get-ProcessBackupInfo
+    if (-not $bak) { return $false }
+    $key = Get-ProcessRuleKey $Exe
+    $items = @()
+    $hit = $false
+    foreach ($it in @($bak.items)) {
+        if ((Get-ProcessRuleKey $it.exe) -eq $key) { $hit = $true; continue }
+        $items += $it
+    }
+    if (-not $hit) { return $false }
+    $bak.items = $items
+    try {
+        Write-TextFileSafe -Path $PROC_BACKUP_PATH -Text (($bak | ConvertTo-Json -Depth 5) + "`r`n") | Out-Null
+        return $true
+    } catch {
+        Write-Log ("移除进程备份条目失败: " + $_.Exception.Message)
+        return $false
     }
 }
 
@@ -550,8 +574,8 @@ function Apply-AllProcessRules {
 
 # 界面用：每条规则的当前状态（已生效 / 未运行 / 部分生效）
 function Get-ProcessRuleStatus {
-    param($Rule)
-    $inst = @(Get-ProcessInstances -Exe $Rule.exe)
+    param($Rule, $Table)
+    $inst = @(Get-ProcessInstances -Exe $Rule.exe -Table $Table)
     if ($inst.Count -eq 0) { return "未运行" }
     $wantMask = [uint64]0
     if ($Rule.cores -and @($Rule.cores).Count -gt 0) { $wantMask = ConvertTo-CoreMask -Cores @($Rule.cores) }

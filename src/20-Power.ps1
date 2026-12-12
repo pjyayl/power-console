@@ -43,17 +43,38 @@ function Test-IsAdmin {
 }
 
 function Test-HasBattery {
-    try { return ($null -ne (Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)) } catch { return $false }
+    # 走 GetSystemPowerStatus（BatteryFlag=128 表示无电池）：本地 API 毫秒级。
+    # 旧版查 Win32_Battery 走 WMI，每次启动要多等一两秒，而这个状态整场运行不会变，缓存结果。
+    # 注意布尔缓存不能用 -ne $null 判断（$false 是假值，PowerShell if 里会被当没探到）——用哨兵对象比对引用
+    if ($Global:HasBatteryCache -is [bool]) { return $Global:HasBatteryCache }
+    $Global:HasBatteryCache = $false
+    try {
+        $s = New-Object NativeApi+SPS
+        if ([NativeApi]::GetSystemPowerStatus([ref]$s)) {
+            $Global:HasBatteryCache = ($s.BatteryFlag -ne 128)
+        }
+    } catch { }
+    return $Global:HasBatteryCache
 }
 
 function Get-GpuList {
-    # 虚拟显示器（GameViewer/Mirror/Indirect/RemoteFX 之类）不参与展示，只放工具提示
+    # 显示适配器是开机装好的硬件，整场运行不变 → 全局缓存（旧版每次刷新状态都走一遍 WMI，
+    # Win32_VideoController 在部分机器上要十几秒，等于点一次模式就卡一次）
+    if ($null -ne $Global:GpuListCache) { return $Global:GpuListCache }
+    $all = @()
     try {
-        $all = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
-        $real = @($all | Where-Object { $_ -notmatch "Virtual|GameViewer|Mirror|Indirect|Remote|Basic Render" })
-        if ($real.Count -eq 0) { return $all }
-        return $real
-    } catch { return @() }
+        # 从显示类驱动注册表读 DriverDesc：毫秒级，避开 WMI 的慢路径
+        $classKey = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        foreach ($k in @(Get-ChildItem -LiteralPath $classKey -ErrorAction SilentlyContinue)) {
+            $desc = [string](Get-ItemProperty -LiteralPath $k.PSPath -Name DriverDesc -ErrorAction SilentlyContinue).DriverDesc
+            if ($desc) { $all += $desc }
+        }
+    } catch { }
+    # 虚拟显示器（GameViewer/Mirror/Indirect/RemoteFX 之类）不参与展示，只放工具提示
+    $real = @($all | Where-Object { $_ -notmatch "Virtual|GameViewer|Mirror|Indirect|Remote|Basic Render" })
+    $result = if ($real.Count -gt 0) { $real } else { $all }
+    $Global:GpuListCache = @($result)
+    return $Global:GpuListCache
 }
 
 # ---------- powercfg 封装 ----------
@@ -117,15 +138,43 @@ function Invoke-PowerCfg {
     }
 }
 
+# 一次设置项写入：先读注册表现状，与目标值相等的那一侧跳过，不白起 powercfg 子进程
+# （一次切模式约四五十次 spawn，重复应用同一模式时大半写入都是冗余的）
+# 注意两坑：①$null 在数组展开时会被吞掉，少给 powercfg 一个参数直接报错；
+# ②[string] 参数绑整数 0 时……实测绑进来是空字符串（PowerShell 对 [string]$null 的怪癖）。
+# 所以数值参数不声明类型、原样接收，null 与 0 都能正确区分；函数内只拼真实存在的参数。
+function Invoke-PowerCfgSetting {
+    param([string]$SchemeGuid, [string]$SubGuid, [string]$SetGuid, $AcValue, $DcValue, [string]$Desc = "")
+    $acCur = $null; $dcCur = $null
+    try {
+        $props = Get-ItemProperty -LiteralPath ("HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$SchemeGuid\$SubGuid\$SetGuid") -ErrorAction Stop
+        $acCur = $props.ACSettingIndex; $dcCur = $props.DCSettingIndex
+    } catch { }
+    $ok = $true
+    if ($null -ne $AcValue -and "$acCur" -ne "$AcValue") {
+        $argsList = [string[]]@("/setacvalueindex", $SchemeGuid, $SubGuid, $SetGuid, "$AcValue")
+        $ok = (Invoke-PowerCfg -CfgArgs $argsList -Desc ("AC " + $Desc)) -and $ok
+    }
+    if ($null -ne $DcValue -and "$dcCur" -ne "$DcValue") {
+        $argsList = [string[]]@("/setdcvalueindex", $SchemeGuid, $SubGuid, $SetGuid, "$DcValue")
+        $ok = (Invoke-PowerCfg -CfgArgs $argsList -Desc ("DC " + $Desc)) -and $ok
+    }
+    return $ok
+}
+
 # 电源方案清单：powercfg /list 只列"界面上可见"的方案（本机被隐藏得只剩平衡），
 # 必须读注册表才能拿全量，否则复制出来的方案检测不到。
 function Get-SchemeGuids {
+    # 运行期 memo：一次启动内方案 GUID 集合不变（新建的方案由 Get-WorkScheme 显式失效缓存）
+    if ($null -ne $Global:SchemeGuidsCache) { return $Global:SchemeGuidsCache }
     try {
         $all = @(Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes" -ErrorAction SilentlyContinue |
                  Select-Object -ExpandProperty PSChildName)
         # 只保留合法 GUID 形态，排除 OEM 可能写入的非方案键
-        return @($all | Where-Object { $_ -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' })
-    } catch { return @() }
+        $found = @($all | Where-Object { $_ -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' })
+    } catch { $found = @() }
+    $Global:SchemeGuidsCache = @($found)
+    return $Global:SchemeGuidsCache
 }
 
 function Get-ActiveSchemeGuid {
@@ -134,14 +183,6 @@ function Get-ActiveSchemeGuid {
         if ($out -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') { return $matches[1] }
     } catch { }
     return ""
-}
-
-function Get-ActiveSchemeName {
-    try {
-        $out = (& powercfg.exe /getactivescheme 2>$null | Out-String)
-        if ($out -match '\(([^\)]+)\)') { return $matches[1].Trim() }
-    } catch { }
-    return "未知"
 }
 
 function Get-ActiveSchemeInfo {
@@ -157,20 +198,6 @@ function Get-ActiveSchemeInfo {
     } catch {
         return [PSCustomObject]@{ Guid = ""; Name = "未知" }
     }
-}
-
-function Get-SchemeNameByGuid {
-    # 注意：powercfg /list 只列"界面上可见"的方案，自定义方案常被隐藏 → 必须从注册表读名称
-    # 方案名存在 FriendlyName；Description 存的是 @powrprof.dll,-12 这类资源引用串，不能直接用
-    param([string]$Guid)
-    try {
-        $key = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$Guid"
-        if (Test-Path -LiteralPath $key) {
-            $props = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
-            if ($props -and $props.FriendlyName) { return [string]$props.FriendlyName }
-        }
-    } catch { }
-    return ""
 }
 
 # 取（必要时创建）自己名下的方案副本，绝不动系统内置方案
@@ -203,6 +230,7 @@ function Get-WorkScheme {
         return $null
     }
     $null = & powercfg.exe /changename $new $name 2>&1
+    $Global:SchemeGuidsCache = $null     # 新方案已进注册表，清单缓存作废
     $Global:Config.$key = $new
     Save-Config $Global:Config
     Write-Log ("已创建自定义电源方案[" + $name + "] " + $new)
@@ -266,18 +294,28 @@ function Load-ModeConfig {
     return $cfg
 }
 
-# 硬件能力探测：OEM 专属项只在对应硬件上写，避免在别家机器上生成一堆死键
+# 硬件能力探测：OEM 专属项只在对应硬件上写，避免在别家机器上生成一堆死键。
+# 两个判断各自独立缓存、按需探测：只有真要写 OEM 项时才查，-Status/-ProcList 等纯查询路径不付这个成本。
+function Test-HwLenovo {
+    if ($Global:HwLenovoCache -is [bool]) { return $Global:HwLenovoCache }
+    $Global:HwLenovoCache = $false
+    try {
+        # 走 BIOS 注册表读厂商，避开 Win32_ComputerSystem 的 WMI 慢路径
+        $bios = Get-ItemProperty -LiteralPath "HKLM:\HARDWARE\DESCRIPTION\System\BIOS" -ErrorAction Stop
+        $maker = [string]$bios.SystemManufacturer
+        if (-not $maker) { $maker = [string]$bios.SystemProductName }
+        $Global:HwLenovoCache = ($maker -match "LENOVO|联想")
+    } catch { }
+    return $Global:HwLenovoCache
+}
+
+function Test-HwIntelGpu {
+    if ($Global:HwIntelGpuCache -is [bool]) { return $Global:HwIntelGpuCache }
+    # Get-GpuList 返回的是显卡名（DriverDesc）字符串数组，含 "Intel" 即有核显/Intel 独显
+    $Global:HwIntelGpuCache = [bool](@(Get-GpuList) | Where-Object { $_ -match "Intel" })
+    return $Global:HwIntelGpuCache
+}
+
 function Get-HardwareProfile {
-    $lenovo = $false
-    try {
-        $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
-        $lenovo = ([string]$cs.Manufacturer -match "LENOVO|联想")
-    } catch { }
-    $intelGpu = $false
-    try {
-        # Get-GpuList 返回的是显卡名字符串数组（Select-Object -ExpandProperty Name），
-        # 不能再取 $_.Name —— 那样恒为 $null，Intel 机器会一直被判定为"无 Intel 显卡"。
-        $intelGpu = [bool](@(Get-GpuList) | Where-Object { $_ -match "Intel" })
-    } catch { }
-    return [PSCustomObject]@{ Lenovo = $lenovo; IntelGpu = $intelGpu }
+    return [PSCustomObject]@{ Lenovo = (Test-HwLenovo); IntelGpu = (Test-HwIntelGpu) }
 }

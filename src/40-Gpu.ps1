@@ -56,8 +56,13 @@ function Set-GpuPreference {
         Ensure-GpuRegKey
         # 不整值覆盖：Windows 会在同一字符串里写 AppStatus=0 之类的旁路字段，
         # 直接拼接 "GpuPreference=N;" 会把它们抹掉。保留原有其它字段，只替换/追加本项。
+        # 当前值优先读整键缓存（Get-GpuPreferenceMap），省得成百个程序逐个打注册表
         $cur = ""
-        try { $cur = [string](Get-ItemProperty -Path $GPU_PREF_REG -Name $ExePath -ErrorAction SilentlyContinue).$ExePath } catch { }
+        try {
+            $cached = Get-GpuPreferenceMap
+            if ($cached.ContainsKey($ExePath)) { $cur = [string]$cached[$ExePath] }
+            else { $cur = [string](Get-ItemProperty -Path $GPU_PREF_REG -Name $ExePath -ErrorAction SilentlyContinue).$ExePath }
+        } catch { }
         $parts = @()
         if ($cur) {
             foreach ($seg in ($cur -split ";")) {
@@ -256,6 +261,8 @@ function Get-StorageSenseState {
 #  显卡占用采集
 # ============================================================
 function Get-GpuAdapterLuidMap {
+    # 适配器清单开机后不变 → 缓存（每次显卡占用采集都重枚举注册表是纯浪费）
+    if ($null -ne $Global:GpuLuidMapCache) { return $Global:GpuLuidMapCache }
     # 注册表里 LUID 的真实存储形态：单个 QWord 类型的 AdapterLuid（不是 HighPart/LowPart 两个字段）
     # 计数器实例名里是 luid_0x<high>_0x<low> 的高低 32 位拆分形式，这里统一拆出来比对
     $map = @()
@@ -283,7 +290,8 @@ function Get-GpuAdapterLuidMap {
             }
         }
     } catch { }
-    return $map
+    $Global:GpuLuidMapCache = @($map)
+    return $Global:GpuLuidMapCache
 }
 
 function Get-GpuUsageRaw {
@@ -459,6 +467,11 @@ function Start-GpuUsageAsync {
 function Render-GpuUsage {
     param($ListView, $StatusLabel, $Data)
     $ListView.Items.Clear()
+    # 每次重检都从空图片列表重建（旧版只增不减，反复检测会攒下成百张无人用的图标句柄）
+    if ($Global:UsageImgList) {
+        try { $Global:UsageImgList.Images.Clear() } catch { }
+    }
+    $ListView.SmallImageList = $Global:UsageImgList
     if ($null -eq $Data) {
         $StatusLabel.Text = "○ 本机不支持该性能计数器，无法检测"
         $StatusLabel.ForeColor = $Global:T.Faint
@@ -466,7 +479,8 @@ function Render-GpuUsage {
         $StatusLabel.Text = "○ 此刻没有程序在使用 GPU"
         $StatusLabel.ForeColor = $Global:T.Faint
     } else {
-        $StatusLabel.Text = "● 检测完成，共 " + @($Data).Count + " 个程序正在使用 GPU（占用率为各类引擎合计）"
+        $sampleTime = Get-Date -Format "HH:mm:ss"
+        $StatusLabel.Text = "● 检测完成（" + $sampleTime + " 采样），共 " + @($Data).Count + " 个程序正在使用 GPU（占用率为各类引擎合计）"
         $StatusLabel.ForeColor = $Global:T.Saver
         foreach ($row in $Data) {
             $pref = if ($row.ExePath) { Get-GpuPreferenceLabel -ExePath $row.ExePath } else { "-" }
@@ -475,6 +489,7 @@ function Render-GpuUsage {
             $dn = Get-AppDisplayName -ExePath $row.ExePath -ProcName $row.ProcessName
             # ListViewItem 没有 6 参数重载：必须先建空项再逐个 Add 子项
             $item = New-Object System.Windows.Forms.ListViewItem([string]$dn.Name)
+            $item.Tag = [string]$row.ExePath   # 双击跳转显卡管理器时按此定位
             $bmp = Get-ExeIcon -ExePath $row.ExePath
             if ($bmp -and $Global:UsageImgList) {
                 # Images.Add() 返回 void，必须 Add 后用 Count-1 取索引；
@@ -524,3 +539,115 @@ function Render-GpuUsage {
 #  界面构件
 # ============================================================
 $Global:UI = @{}
+
+# ============================================================
+#  统一确认小窗（替代散落各处的原生 MessageBox，深色模式下不再是亮闪闪的白框）
+#  用法：Show-Confirm -Title "标题" -Message "正文" [-Buttons @("是","否")] [-Icon "chip"] [-Accent <Color>]
+#  返回被点按钮的文字；点 X 或 Esc 返回 $null
+# ============================================================
+function Show-Confirm {
+    param([string]$Title, [string]$Message, [string[]]$Buttons = @("确定"), $Accent, [string]$Icon = "chip")
+    $T = $Global:T
+    if (-not $Accent) { $Accent = $T.AI }
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = $Title
+    $form.FormBorderStyle = "FixedDialog"
+    $form.MaximizeBox = $false; $form.MinimizeBox = $false
+    $form.StartPosition = "CenterParent"
+    $form.BackColor = $T.Bg
+    $form.ForeColor = $T.Text
+    $form.Font = $Global:F.Sub
+    $form.AutoScaleMode = "None"
+    $form.KeyPreview = $true
+    $form.ClientSize = New-Object System.Drawing.Size((P 440), (P 200))
+
+    # 自绘卡片背景：图标块 + 正文（含自动换行）
+    $card = New-Object System.Windows.Forms.Panel
+    $card.Location = New-Object System.Drawing.Point((P 16), (P 14))
+    $card.Size = New-Object System.Drawing.Size((P 408), (P 124))
+    $card.BackColor = $T.Bg
+    $card.Anchor = "Top,Left,Right"
+    Enable-DoubleBuffer -Control $card
+    $card.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $T2 = $Global:T
+        $g.SmoothingMode = "AntiAlias"
+        $g.TextRenderingHint = "ClearTypeGridFit"
+        $cw = $s.Width - (P 4); $ch = $s.Height - (P 7)
+        Draw-CardShadow $g (P 2) (P 1) $cw $ch (P 12) 2
+        $path = New-RoundPath (P 2) (P 1) $cw $ch (P 12)
+        $b = New-Object System.Drawing.SolidBrush($T2.Card)
+        $g.FillPath($b, $path); $b.Dispose()
+        $pen = New-Object System.Drawing.Pen((WithAlpha $s.Tag.Accent 120), [float](P 1))
+        $g.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
+        $tile = P 36
+        $tp = New-RoundPath (P 14) (P 14) $tile $tile (P 11)
+        $tb = New-Object System.Drawing.SolidBrush($s.Tag.Accent)
+        $g.FillPath($tb, $tp); $tb.Dispose(); $tp.Dispose()
+        Draw-IconByName $g $s.Tag.Icon ((P 14) + $tile / 2) ((P 14) + $tile / 2) (P 19) (Get-OnAccentColor $s.Tag.Accent $T2)
+        $rect = New-Object System.Drawing.Rectangle ((P 62)), (P 12), ($cw - (P 76)), ($ch - (P 24))
+        $flags = $TF_LEFT -bor [System.Windows.Forms.TextFormatFlags]::WordBreak
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Message, $Global:F.Sub, $rect, $T2.Text, $flags)
+    })
+    $card.Tag = [PSCustomObject]@{ Message = $Message; Accent = $Accent; Icon = $Icon }
+    $form.Controls.Add($card)
+
+    $btnW = P 104; $btnH = P 34; $btnGap = P 10
+    $totalW = $Buttons.Count * $btnW + ($Buttons.Count - 1) * $btnGap
+    $x = [int](($form.ClientSize.Width - $totalW) / 2)
+    $y = $form.ClientSize.Height - (P 50)
+    foreach ($label in $Buttons) {
+        $btn = New-GhostButton -Parent $form -Text $label -X $x -Y $y -W $btnW -H $btnH -OnClick {
+            $form.Tag.Result = $this.AccessibleName
+            $form.Close()
+        }
+        $x += $btnW + $btnGap
+    }
+    $form.Tag = [PSCustomObject]@{ Result = $null }
+    $form.Add_KeyDown({
+        param($s, $e)
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $s.Tag.Result = $null; $s.Close() }
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) { $s.Tag.Result = $Buttons[0]; $s.Close() }
+    })
+    $form.Add_Shown({
+        try {
+            Set-TitleBarTheme -Form $this -Dark $Global:T.DarkTitle
+            Set-WindowRounded -Form $this
+        } catch { }
+        try { foreach ($c in $this.Controls) { if ($c -is [System.Windows.Forms.Button]) { $c.Focus(); break } } } catch { }
+    })
+    [void]$form.ShowDialog()
+    return $form.Tag.Result
+}
+
+# ============================================================
+#  列表通用：可点击表头排序（数值列按数字排，其余按文本排）
+# ============================================================
+function Add-ListViewSorting {
+    param($ListView)
+    $ListView.HeaderStyle = "Clickable"
+    $ListView.Tag = [PSCustomObject]@{ SortCol = -1; Ascending = $true }
+    $ListView.Add_ColumnClick({
+        param($s, $e)
+        try {
+            $col = $e.Column
+            $asc = $true
+            if ($s.Tag.SortCol -eq $col) { $asc = -not $s.Tag.Ascending }
+            $s.Tag.SortCol = $col; $s.Tag.Ascending = $asc
+            $items = @()
+            foreach ($it in $s.Items) { $items += $it }
+            $sorted = $items | Sort-Object -Property @{ Expression = {
+                $txt = [string]$_.SubItems[$col].Text
+                # 占用率列是 "12.3%" 形式，优先按数字排，否则退回文本
+                $num = 0.0
+                if ([double]::TryParse(($txt -replace '[^0-9.\-]', ''), [ref]$num)) { $num } else { $txt }
+            } } -Ascending:$asc
+            $s.BeginUpdate()
+            try {
+                $s.Items.Clear()
+                foreach ($it in $sorted) { [void]$s.Items.Add($it) }
+            } finally { $s.EndUpdate() }
+        } catch { }
+    })
+}

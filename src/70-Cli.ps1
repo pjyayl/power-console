@@ -48,12 +48,13 @@ function Invoke-Cli {
         Write-Cli ""
         Write-Cli ("进程规则（本机 " + $topo.Logical + " 个逻辑处理器）: " + @($rules.items).Count + " 条") "Cyan"
         if (@($rules.items).Count -eq 0) { Write-Cli "  还没有保存任何规则，在图形界面 → 进程管理 里添加" "DarkGray" }
+        $procTable = New-ProcessTable   # 一次枚举全进程多条规则共用（旧版每条规则重扫一遍）
         foreach ($it in @($rules.items)) {
             $mask = [uint64]0
             if ($it.cores -and @($it.cores).Count -gt 0) { $mask = ConvertTo-CoreMask -Cores @($it.cores) }
             $coreText = if ($mask -ne 0) { Format-CoreList -Mask $mask } else { "-" }
             $pLabel = if ($it.priority) { (Get-PriorityLevel -Key $it.priority).Label } else { "-" }
-            Write-Cli ("  " + ([string]$it.exe).PadRight(28) + "优先级=" + $pLabel.PadRight(6) + " 核心=" + $coreText.PadRight(18) + " " + (Get-ProcessRuleStatus -Rule $it))
+            Write-Cli ("  " + ([string]$it.exe).PadRight(28) + "优先级=" + $pLabel.PadRight(6) + " 核心=" + $coreText.PadRight(18) + " " + (Get-ProcessRuleStatus -Rule $it -Table $procTable))
         }
     }
 
@@ -77,14 +78,15 @@ function Invoke-Cli {
     if ($Status) {
         $info = Get-ActiveSchemeInfo
         Write-Cli ""
-        Write-Cli ("PowerConsole " + $Global:APP_VERSION + "   " + $(if ($Global:IsAdmin) { "管理员" } else { "标准用户" }) + " · " + $(if ($Global:HasBattery) { "笔记本" } else { "台式机" })) "DarkGray"
+        Write-Cli ("PowerConsole " + $Global:APP_VERSION + "   " + $(if ($Global:IsAdmin) { "管理员" } else { "标准用户" }) + " · " + $(if (Test-HasBattery) { "笔记本" } else { "台式机" })) "DarkGray"
         Write-Cli ("当前方案 : " + $info.Name) "Cyan"
         Write-Cli ("方案 GUID: " + $info.Guid)
         Write-Cli ("对应模式 : " + (Get-ModeLabel (Get-ModeFromGuid $info.Guid)))
+        $schemeGuids = Get-SchemeGuids
         foreach ($k in $Global:ModeCfg.Keys) {
             $ck = $Global:ModeCfg[$k].configKey
             $g = $Global:Config.$ck
-            $state = if (-not $g) { "未创建" } elseif ((Get-SchemeGuids) -contains $g) { "已创建" } else { "已丢失(将自动重建)" }
+            $state = if (-not $g) { "未创建" } elseif ($schemeGuids -contains $g) { "已创建" } else { "已丢失(将自动重建)" }
             Write-Cli ("  " + $Global:ModeCfg[$k].label.PadRight(10) + " " + $state + "  " + $g)
         }
         return
@@ -121,7 +123,7 @@ function Invoke-Cli {
             foreach ($side in @("ac", "dc")) {
                 $vals = $m.$side
                 if (-not $vals) { continue }
-                if ($side -eq "dc" -and $m.dcRequiresBattery -and -not $Global:HasBattery) { continue }
+                if ($side -eq "dc" -and $m.dcRequiresBattery -and -not (Test-HasBattery)) { continue }
                 foreach ($prop in $vals.PSObject.Properties) {
                     $map = $PWR_MAP[$prop.Name]
                     if (-not $map) { continue }
@@ -135,14 +137,13 @@ function Invoke-Cli {
                 }
             }
 
-            # 3) OEM 项：只在本机硬件满足 requires 时才写，故也只在满足时核对
+            # 3) OEM 项：只在本机硬件满足 requires 时才写，故也只在满足时核对（按项拆分探测，各走各的缓存）
             if ($m.oem) {
-                $hw = $Global:HwProfile
                 foreach ($prop in $m.oem.PSObject.Properties) {
                     $o = $prop.Value
                     $need = [string]$o.requires
-                    if ($need -eq "lenovo" -and -not $hw.Lenovo) { continue }
-                    if ($need -eq "intel-gpu" -and -not $hw.IntelGpu) { continue }
+                    if ($need -eq "lenovo" -and -not (Test-HwLenovo)) { continue }
+                    if ($need -eq "intel-gpu" -and -not (Test-HwIntelGpu)) { continue }
                     $map = $PWR_MAP[$prop.Name]
                     if (-not $map) { continue }
                     $pair = Get-SettingValue -SchemeGuid $g -SubGuid $map[0] -SetGuid $map[1]

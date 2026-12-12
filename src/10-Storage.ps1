@@ -57,8 +57,13 @@ function Save-Config {
 
 $Global:Config = Load-Config
 $Global:ThemeName = $Global:Config.Theme
-if (-not $THEMES.ContainsKey($Global:ThemeName)) { $Global:ThemeName = "light" }
-$Global:T = $THEMES[$Global:ThemeName]
+
+# GUI/守护才需要主题表与字体，纯 CLI 不加载 WinForms/Drawing（入口的 GUI 分支会调）
+function Init-GuiTheme {
+    $themes = Get-ThemeTable
+    if (-not $themes.ContainsKey($Global:ThemeName)) { $Global:ThemeName = "light" }
+    $Global:T = $themes[$Global:ThemeName]
+}
 
 # ============================================================
 #  字体
@@ -95,10 +100,21 @@ function New-RoundPath {
     if ($d -lt 1) { $d = 1 }
     $path.AddArc($X, $Y, $d, $d, 180, 90)
     $path.AddArc($X + $W - $d, $Y, $d, $d, 270, 90)
-    $path.AddArc($X + $W - $d, $Y + $H - $d, $d, $d, 0, 90)
     $path.AddArc($X, $Y + $H - $d, $d, $d, 90, 90)
+    $path.AddArc($X, $Y + $H - $d, $d, $d, 0, 90)
     $path.CloseFigure()
     return $path
+}
+
+# 卡片阴影统一画法：同路径向下错位三层半透明叠印（旧版每个控件各画一遍，偏移与透明度还对不齐）
+function Draw-CardShadow {
+    param($Graphics, [single]$X, [single]$Y, [single]$W, [single]$H, [single]$Radius, [int]$Layers = 3)
+    $alpha = $Global:T.ShadowHi
+    for ($i = $Layers; $i -ge 1; $i--) {
+        $sp = New-RoundPath $X ($Y + ($i * $Global:S)) $W $H $Radius
+        $sb = New-Object System.Drawing.SolidBrush (WithAlpha $Global:T.Shadow $alpha)
+        $Graphics.FillPath($sb, $sp); $sb.Dispose(); $sp.Dispose()
+    }
 }
 
 function Enable-DoubleBuffer {
@@ -150,7 +166,8 @@ function Draw-Gamepad {
 function Draw-Bolt {
     param($g, [single]$cx, [single]$cy, [single]$size, $color)
     $brush = New-Object System.Drawing.SolidBrush($color)
-    $w = $size * 0.54; $h = $size
+    # 高度收一档、宽度放宽：旧版 0.54×size 太瘦，和同行其它图标（约 0.8 倍外框）放一起明显单薄
+    $w = $size * 0.68; $h = $size * 0.92
     $pts = @(
         (New-Object System.Drawing.PointF(($cx + $w * 0.14), ($cy - $h / 2))),
         (New-Object System.Drawing.PointF(($cx - $w * 0.4), ($cy + $h * 0.08))),
@@ -181,7 +198,8 @@ function Draw-Battery {
 
 function Draw-Chip {
     param($g, [single]$cx, [single]$cy, [single]$size, $color)
-    $pen = New-Object System.Drawing.Pen($color, [Math]::Max(1.2, $size * 0.07))
+    $pen = New-Object System.Drawing.Pen($color, [Math]::Max(1.2, $size * 0.08))
+    $pen.StartCap = "Round"; $pen.EndCap = "Round"
     $w = $size * 0.56; $h = $size * 0.56
     $x = $cx - $w / 2; $y = $cy - $h / 2
     $path = New-RoundPath -X $x -Y $y -W $w -H $h -Radius ($w * 0.16)
@@ -231,25 +249,12 @@ function Draw-Broom {
     $pen.Dispose(); $brush.Dispose()
 }
 
-function Draw-Doc {
-    param($g, [single]$cx, [single]$cy, [single]$size, $color)
-    $pen = New-Object System.Drawing.Pen($color, [Math]::Max(1.2, $size * 0.075))
-    $w = $size * 0.46; $h = $size * 0.58
-    $x = $cx - $w / 2; $y = $cy - $h / 2
-    $path = New-RoundPath -X $x -Y $y -W $w -H $h -Radius ($w * 0.16)
-    $g.DrawPath($pen, $path)
-    for ($i = 0; $i -lt 3; $i++) {
-        $ly = $y + $h * 0.28 + $i * ($h * 0.2)
-        $g.DrawLine($pen, ($x + $w * 0.22), $ly, ($x + $w * 0.78), $ly)
-    }
-    $pen.Dispose(); $path.Dispose()
-}
-
 function Draw-Refresh {
     param($g, [single]$cx, [single]$cy, [single]$size, $color)
     $pen = New-Object System.Drawing.Pen($color, [Math]::Max(1.2, $size * 0.08))
     $pen.StartCap = "Round"; $pen.EndCap = "Round"
-    $r = $size * 0.36
+    # 半径与其他圆形图标对齐（旧版 0.36 明显偏小一圈）
+    $r = $size * 0.42
     $rect = New-Object System.Drawing.RectangleF(($cx - $r), ($cy - $r), ($r * 2), ($r * 2))
     $g.DrawArc($pen, $rect, 30, 290)
     $brush = New-Object System.Drawing.SolidBrush($color)
@@ -257,7 +262,7 @@ function Draw-Refresh {
     $ax = $cx + $r * [Math]::Cos($angle); $ay = $cy + $r * [Math]::Sin($angle)
     $g.FillPolygon($brush, @(
         (New-Object System.Drawing.PointF($ax, ($ay - $size * 0.1))),
-        (New-Object System.Drawing.PointF(($ax + $size * 0.12), $ay)),
+        (New-Object System.Drawing.PointF(($ax + $size * 0.14), $ay)),
         (New-Object System.Drawing.PointF($ax, ($ay + $size * 0.1)))
     ))
     $pen.Dispose(); $brush.Dispose()
@@ -275,6 +280,19 @@ function Draw-History {
     $pen.Dispose()
 }
 
+# 按 accent 颜色反查主题里的前景键（图标画在彩色块上时用，避免白图标落在亮色块上读不清）
+function Get-OnAccentColor {
+    param($Accent, $T)
+    if (-not $T) { return [System.Drawing.Color]::White }
+    if ($Accent -eq $T.Game) { return $T.OnGame }
+    if ($Accent -eq $T.AI) { return $T.OnAI }
+    if ($Accent -eq $T.Saver) { return $T.OnSaver }
+    if ($Accent -eq $T.Gold) { return $T.OnGold }
+    if ($Accent -eq $T.Teal) { return $T.OnTeal }
+    if ($Accent -eq $T.Purple) { return $T.OnPurple }
+    return [System.Drawing.Color]::White
+}
+
 function Draw-IconByName {
     param($g, [string]$name, [single]$cx, [single]$cy, [single]$size, $color)
     switch ($name) {
@@ -284,7 +302,6 @@ function Draw-IconByName {
         'chip'    { Draw-Chip $g $cx $cy $size $color }
         'gauge'   { Draw-Gauge $g $cx $cy $size $color }
         'broom'   { Draw-Broom $g $cx $cy $size $color }
-        'doc'     { Draw-Doc $g $cx $cy $size $color }
         'refresh' { Draw-Refresh $g $cx $cy $size $color }
         'history' { Draw-History $g $cx $cy $size $color }
     }
