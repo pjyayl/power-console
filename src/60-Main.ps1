@@ -300,6 +300,7 @@
         $n = Restore-GpuBackup
         Clear-GpuBackup | Out-Null
         $Global:UI.btnRestoreGpu.Tag.On = $false
+        $Global:UI.btnRestoreGpu.Enabled = $false
         $Global:UI.btnRestoreGpu.Tag.Right = "无备份"
         $Global:UI.btnRestoreGpu.Invalidate()
         Refresh-Status

@@ -39,7 +39,7 @@ $ErrorActionPreference = "Continue"
 $Global:APP_ROOT = $PSScriptRoot
 if (-not $Global:APP_ROOT) { $Global:APP_ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path }
 
-$Global:APP_VERSION = "8.1.2"
+$Global:APP_VERSION = "8.1.3"
 
 # 按运行方式决定加载集：无界面命令不加载 WinForms 界面模块（50/55/56/60），
 # 纯查询（-Status/-AutoStatus）也不必编译进程/自动切换的原生代码（45/80）。GUI 与守护按需加载。

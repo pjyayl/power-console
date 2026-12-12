@@ -39,7 +39,7 @@ PowerConsole 把三档常用组合固化下来，点一下即可切换；每档�
 
 ### 方式一：安装包（推荐）
 
-1. 到 [Releases](https://github.com/pjyayl/power-console/releases/latest) 下载 `power-console-8.1.2.zip`
+1. 到 [Releases](https://github.com/pjyayl/power-console/releases/latest) 下载 `power-console-8.1.3.zip`
 2. 解压到任意目录
 3. 在解压目录打开 PowerShell，执行：
 
@@ -123,7 +123,7 @@ powershell -ExecutionPolicy Bypass -File .\PowerConsole.ps1
 `-Status` 输出示例：
 
 ```
-PowerConsole 8.1.2   标准用户 · 笔记本
+PowerConsole 8.1.3   标准用户 · 笔记本
 当前方案 : PowerConsole·Game
 方案 GUID: 4e556c7b-...
 对应模式 : 游戏模式

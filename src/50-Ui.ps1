@@ -65,7 +65,7 @@ function New-ModeRow {
         $path = New-RoundPath $cx $cy $cw $ch (P 12)
         $b = New-Object System.Drawing.SolidBrush($fill)
         $g.FillPath($b, $path); $b.Dispose()
-        if ($s.Tag.Focused) { $bc = $s.Tag.Accent }
+        if ($s.Tag.Focused) { $bc = WithAlpha $s.Tag.Accent 160 }
         elseif ($active) { $bc = WithAlpha $s.Tag.Accent 140 }
         elseif ($st -ne "normal" -and $on) { $bc = WithAlpha $s.Tag.Accent 95 }
         else { $bc = $T.Border }
@@ -114,7 +114,10 @@ function New-ModeRow {
     $btn.Add_MouseUp({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
     $btn.Add_GotFocus({ $this.Tag.Focused = $true; $this.Invalidate() })
     $btn.Add_LostFocus({ $this.Tag.Focused = $false; $this.Invalidate() })
-    if ($OnClick) { $btn.Add_Click({ if ($this.Tag.On) { & $OnClick } }) }
+    if ($OnClick) {
+        $btn.Tag | Add-Member -NotePropertyName ClickHandler -NotePropertyValue $OnClick -Force
+        $btn.Add_Click({ if ($this.Tag.On -and $this.Tag.ClickHandler) { & $this.Tag.ClickHandler } })
+    }
     $Parent.Controls.Add($btn)
     Register-ThemeControl -Control $btn -Role "bg"
     return $btn
@@ -248,7 +251,10 @@ function New-ActionRow {
     $btn.Add_MouseUp({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
     $btn.Add_GotFocus({ $this.Tag.Focused = $true; $this.Invalidate() })
     $btn.Add_LostFocus({ $this.Tag.Focused = $false; $this.Invalidate() })
-    if ($OnClick) { $btn.Add_Click({ if ($this.Tag.On) { & $OnClick } }) }
+    if ($OnClick) {
+        $btn.Tag | Add-Member -NotePropertyName ClickHandler -NotePropertyValue $OnClick -Force
+        $btn.Add_Click({ if ($this.Tag.On -and $this.Tag.ClickHandler) { & $this.Tag.ClickHandler } })
+    }
     $Parent.Controls.Add($btn)
     Register-ThemeControl -Control $btn -Role "bg"
     return $btn
@@ -298,7 +304,10 @@ function New-GhostButton {
     $btn.Add_MouseUp({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
     $btn.Add_GotFocus({ $this.Tag.Focused = $true; $this.Invalidate() })
     $btn.Add_LostFocus({ $this.Tag.Focused = $false; $this.Invalidate() })
-    if ($OnClick) { $btn.Add_Click({ if ($this.Tag.On) { & $OnClick } }) }
+    if ($OnClick) {
+        $btn.Tag | Add-Member -NotePropertyName ClickHandler -NotePropertyValue $OnClick -Force
+        $btn.Add_Click({ if ($this.Tag.On -and $this.Tag.ClickHandler) { & $this.Tag.ClickHandler } })
+    }
     $Parent.Controls.Add($btn)
     Register-ThemeControl -Control $btn -Role "bg"
     return $btn
@@ -360,7 +369,10 @@ function New-ThemeSwitch {
     $btn.Add_MouseUp({ if ($this.Tag.On) { $this.Tag.State = "hover"; $this.Invalidate() } })
     $btn.Add_GotFocus({ $this.Tag.Focused = $true; $this.Invalidate() })
     $btn.Add_LostFocus({ $this.Tag.Focused = $false; $this.Invalidate() })
-    if ($OnClick) { $btn.Add_Click({ if ($this.Tag.On) { & $OnClick } }) }
+    if ($OnClick) {
+        $btn.Tag | Add-Member -NotePropertyName ClickHandler -NotePropertyValue $OnClick -Force
+        $btn.Add_Click({ if ($this.Tag.On -and $this.Tag.ClickHandler) { & $this.Tag.ClickHandler } })
+    }
     $Parent.Controls.Add($btn)
     Register-ThemeControl -Control $btn -Role "bg"
     return $btn

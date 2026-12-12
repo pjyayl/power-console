@@ -100,8 +100,8 @@ function New-RoundPath {
     if ($d -lt 1) { $d = 1 }
     $path.AddArc($X, $Y, $d, $d, 180, 90)
     $path.AddArc($X + $W - $d, $Y, $d, $d, 270, 90)
+    $path.AddArc($X + $W - $d, $Y + $H - $d, $d, $d, 0, 90)
     $path.AddArc($X, $Y + $H - $d, $d, $d, 90, 90)
-    $path.AddArc($X, $Y + $H - $d, $d, $d, 0, 90)
     $path.CloseFigure()
     return $path
 }
