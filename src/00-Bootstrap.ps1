@@ -9,6 +9,13 @@ function Init-GuiAssemblies {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch { }
+    # TextFormatFlags 依赖 WinForms 程序集：必须在这里（程序集加载之后）才求值，
+    # 放在 10-Storage 顶层会在纯 CLI 加载模块时求值失败变成 $null，GUI 里 DrawText 就找不到重载。
+    $Global:TF_CENTER  = [System.Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter
+    $Global:TF_LEFT    = [System.Windows.Forms.TextFormatFlags]::Left -bor [System.Windows.Forms.TextFormatFlags]::Top
+    $Global:TF_ELLIP   = $Global:TF_LEFT -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis
+    $Global:TF_VCENTER = $Global:TF_LEFT -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis
+    $Global:TF_RIGHT   = [System.Windows.Forms.TextFormatFlags]::Right -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter
 }
 
 # 幂等：同一 PowerShell 会话里重复加载本脚本时，NativeApi 已存在会抛错并中断后续全部函数定义

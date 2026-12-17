@@ -83,11 +83,7 @@ function Init-Fonts {
     $Global:F = $F
 }
 
-$TF_CENTER = [System.Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter
-$TF_LEFT   = [System.Windows.Forms.TextFormatFlags]::Left -bor [System.Windows.Forms.TextFormatFlags]::Top
-$TF_ELLIP  = $TF_LEFT -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis
-$TF_VCENTER= [System.Windows.Forms.TextFormatFlags]::Left -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis
-$TF_RIGHT  = [System.Windows.Forms.TextFormatFlags]::Right -bor [System.Windows.Forms.TextFormatFlags]::VerticalCenter
+# $TF_* 文本标志定义在 00-Bootstrap 的 Init-GuiAssemblies 里（需 WinForms 程序集已加载）
 
 # ============================================================
 #  绘图基础
