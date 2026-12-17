@@ -144,3 +144,11 @@ state 里记 `lastTrigger`（例如 `插电|game`、`前台 cs2.exe|game`），�
 三个判断各自 memoize、按需探测：只有真要写 OEM 项时才查对应硬件，纯查询路径（`-Status/-ProcList`）一次都不付。布尔缓存的哨兵要用 `-is [bool]` 判断，不能用 `-ne $null`（`$false` 在 PowerShell 里是假值，会被当成"没探到"反复重探）。
 
 顺带一个 PowerShell 5.1 参数绑定坑，写新函数时注意：`[string]` 类型的参数绑整数 `0`，绑进函数里会变成空字符串（不是 `"0"`）；数组里放 `$null`，展开调用原生命令时 `$null` 会被吞掉、少一个参数。给 `powercfg` 这类原生命令拼参数时，数值不要声明 `[string]` 类型，原样接收再在函数内决定写哪一侧。
+
+## 19. 延迟加载 WinForms 程序集：顶层别碰 WinForms 类型（8.1.4）
+
+8.1.2 为提速把 `Add-Type -AssemblyName System.Windows.Forms` 挪进 `Init-GuiAssemblies`，只在 GUI / 守护分支调用。结果是：**模块被 dot-source 的阶段，任何对 `[System.Windows.Forms.*]` 的顶层求值都会失败并静默变成 `$null`**。
+
+`10-Storage.ps1` 顶层的 `$TF_*`（`TextFormatFlags` 组合）正好踩中：CLI 只多刷 5 条 TypeNotFound；GUI 里 `DrawText(..., $null)` 找不到 6 参重载，抛 .NET 未处理异常，窗口根本画不出来。修法是把这些常量移进 `Init-GuiAssemblies`，在 `Add-Type` 之后赋给 `$Global:`——依赖程序集的常量要和程序集同时机求值，不能留在模块顶层。
+
+验证教训：`-Status/-Verify/单测全过` 不等于程序能开。自检要覆盖真实启动路径——从桌面快捷方式（隐藏控制台）拉起 GUI，看窗口是否真的出现、有没有 .NET 异常框。

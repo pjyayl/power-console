@@ -1,5 +1,12 @@
 # 更新记录
 
+## 8.1.4 — 2026-12-17
+
+热修复（8.1.2 引入的启动回归——8.1.2/8.1.3 的图形界面其实打不开）：
+
+- **图形界面启动即崩修复**：`TextFormatFlags` 文本标志（`$TF_CENTER/$TF_LEFT/$TF_ELLIP/$TF_VCENTER/$TF_RIGHT`）原本在 `10-Storage.ps1` 顶层求值，而 8.1.2 把 WinForms 程序集加载推迟到 GUI 分支，模块加载阶段 `[System.Windows.Forms.TextFormatFlags]` 解析失败、五个变量全成 `$null`。纯 CLI 命令只是多刷 5 条 TypeNotFound；GUI 里 `TextRenderer.DrawText` 找不到 6 参重载，弹出 .NET「未经处理的异常」对话框，窗口根本画不出来。改为在 `Init-GuiAssemblies`（`Add-Type -AssemblyName System.Windows.Forms` 之后）赋给 `$Global:TF_*`，纯 CLI 依旧不加载 WinForms。
+- **README 截图更新**：`docs/screenshot*.png` 重拍为 8.1.4 界面（浅色 / 深色双主题，整窗无滚动条）。
+
 ## 8.1.3 — 2026-12-12
 
 热修复（8.1.2 引入的两个回归）：
